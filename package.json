@@ -9,6 +9,7 @@
     "start": "NODE_ENV=production tsx src/server.ts",
     "build": "tsc -p tsconfig.build.json",
     "crear-admin": "tsx scripts/crear-admin.ts",
+    "hash": "tsx scripts/hash-password.ts",
     "seed-demo": "tsx scripts/seed-demo.ts",
     "test": "vitest run",
     "test:watch": "vitest",
