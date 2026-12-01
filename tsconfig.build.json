@@ -1,0 +1,14 @@
+// Config de build para el despliegue: compila SOLO `src/` a `dist/` (JS ESM),
+// que es lo que importa la función serverless de Vercel (`api/[...path].ts`).
+// El tsconfig base tiene `noEmit`; aquí lo activamos para emitir.
+{
+  "extends": "./tsconfig.json",
+  "compilerOptions": {
+    "noEmit": false,
+    "declaration": true,
+    "rootDir": "src",
+    "outDir": "dist"
+  },
+  "include": ["src/**/*.ts"],
+  "exclude": ["node_modules", "dist", "tests"]
+}
