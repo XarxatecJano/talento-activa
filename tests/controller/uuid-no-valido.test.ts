@@ -94,6 +94,7 @@ describe('controller — identificadores no-UUID no provocan 500 (MEDIO 1)', () 
       ).toBe(404);
     } finally {
       await borrarUsuario(sql, admin.userId);
+      await sql.end();
     }
   });
 
@@ -114,7 +115,9 @@ describe('controller — identificadores no-UUID no provocan 500 (MEDIO 1)', () 
       ).toBe(400);
     } finally {
       await borrarEmpresa(sql, socio.companyId);
+      await borrarUsuario(sql, socio.userId);
       await borrarUsuario(sql, admin.userId);
+      await sql.end();
     }
   });
 
@@ -136,6 +139,8 @@ describe('controller — identificadores no-UUID no provocan 500 (MEDIO 1)', () 
       expect((await reqJson(app, '/api/escaparate/alumnos', 'GET', socio.cookie)).status).toBe(200);
     } finally {
       await borrarEmpresa(sql, socio.companyId);
+      await borrarUsuario(sql, socio.userId);
+      await sql.end();
     }
   });
 });
