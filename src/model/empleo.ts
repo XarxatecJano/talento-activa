@@ -74,14 +74,18 @@ export async function asignarEmpresaActual(
     `;
     const previa = previas[0];
     if (!previa) return 'sin-alumno';
-    // Reasignar la misma empresa es un no-op idempotente: no hay cambio, así que
-    // no se hace UPDATE ni se audita (mismo patrón que `quitarEmpresaActual`).
-    if (previa.current_company_id === companyId) return 'ok';
 
+    // Se valida PRIMERO que la empresa exista y sea socia: así reasignar una
+    // empresa que dejó de ser socia se rechaza en vez de confirmarse por el atajo
+    // no-op (ver OBS 3).
     const empresas = await tx<{ id: string }[]>`
       select id from "Company" where id = ${companyId} and es_socia = true
     `;
     if (empresas.length === 0) return 'sin-empresa';
+
+    // Reasignar la misma empresa es un no-op idempotente: no hay cambio, así que
+    // no se hace UPDATE ni se audita (mismo patrón que `quitarEmpresaActual`).
+    if (previa.current_company_id === companyId) return 'ok';
 
     await tx`update "Student" set current_company_id = ${companyId} where id = ${studentId}`;
     await registrarAuditoria(tx, {
