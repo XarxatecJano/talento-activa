@@ -53,10 +53,6 @@
       "sha256": "e45dbdd5e84b744173a1d46aaca0ef07f0753f599458a266770c337693a8c475",
       "lockedAt": "2026-11-26T10:27:40.383Z"
     },
-    "tests/controller/company.test.ts": {
-      "sha256": "b8c310e76806cf6b641e132c64983acf5f94382ae5c2f94913392f9ba49df3d3",
-      "lockedAt": "2026-11-26T10:50:36.574Z"
-    },
     "tests/controller/ficha.test.ts": {
       "sha256": "19e59e543855ed393ca1d2902e366545af42c9d4090d93dc58284aa5a8aa1ca2",
       "lockedAt": "2026-11-26T10:57:03.202Z"
@@ -141,10 +137,6 @@
       "sha256": "3f56d474cf48a72143e5b0b957cdbd45437c2944cac7a0ada5346e8f2647be40",
       "lockedAt": "2026-11-27T05:12:35.470Z"
     },
-    "tests/controller/uuid-no-valido.test.ts": {
-      "sha256": "203e385da391ae1d4b546750fa119fd90391eb653d8ea518cd4cc34932a3edbd",
-      "lockedAt": "2026-12-01T09:09:24.600Z"
-    },
     "tests/model/empleo-noop.test.ts": {
       "sha256": "4dbef80b74eef27a7c99818f5d8ca7e8270e236f6f738612a5b2e37c732e6af7",
       "lockedAt": "2026-11-27T07:09:01.655Z"
@@ -152,6 +144,14 @@
     "tests/controller/alta-alumno-edition-uuid.test.ts": {
       "sha256": "5f91343903e6da608dd4cf2f08ff246dae15389876a85e4639c4f9911f5772e2",
       "lockedAt": "2026-11-28T05:09:56.477Z"
+    },
+    "tests/controller/uuid-no-valido.test.ts": {
+      "sha256": "203e385da391ae1d4b546750fa119fd90391eb653d8ea518cd4cc34932a3edbd",
+      "lockedAt": "2026-12-01T09:09:24.600Z"
+    },
+    "tests/controller/company.test.ts": {
+      "sha256": "7295aa2561254df81af6190891078a8adfac01e66c7937e06305229c4fc5d4c5",
+      "lockedAt": "2026-12-01T09:24:02.156Z"
     }
   }
 }

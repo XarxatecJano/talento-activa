@@ -12,11 +12,11 @@ const emailUnico = (p: string) => `t14-${p}-${Date.now()}-${Math.random().toStri
 
 async function borrarUsuario(sql: ReturnType<typeof createDb>, userId: string) {
   await sql`delete from "Audit_log" where id_registro = ${userId} or id_usuario = ${userId}`;
-  await sql`delete from "User" where id = ${userId}`; // cascade: Company_user_rel, tokens, sesiones
+  await sql`delete from "User" where id = ${userId}`; // cascade: tokens, sesiones
 }
 async function borrarEmpresa(sql: ReturnType<typeof createDb>, companyId: string) {
   await sql`delete from "Audit_log" where id_registro = ${companyId}`;
-  await sql`delete from "Company" where id = ${companyId}`; // cascade: Company_user_rel
+  await sql`delete from "Company" where id = ${companyId}`; // cascade: usuarios SOCIO (User.company_id)
 }
 async function admin(sql: ReturnType<typeof createDb>) {
   const u = await crearUsuario(sql, { email: emailUnico('admin'), password: PASSWORD, rol: 'ADMIN' });
@@ -80,7 +80,7 @@ describe('controller/company — alta de empresas (solo ADMIN)', () => {
       expect(cuerpo.usuario.email_verified).toBe(false);
       expect(cuerpo.company).toMatchObject({ nombre: 'Acme S.L.', es_socia: true, contacto: 'rrhh@acme.test' });
 
-      const rel = await sql`select 1 from "Company_user_rel" where company_id = ${cuerpo.company.id} and user_id = ${cuerpo.usuario.id}`;
+      const rel = await sql`select 1 from "User" where id = ${cuerpo.usuario.id} and company_id = ${cuerpo.company.id}`;
       expect(rel).toHaveLength(1);
       const audit = await sql`select 1 from "Audit_log" where tabla = 'Company' and id_registro = ${cuerpo.company.id} and operacion = 'INSERT'`;
       expect(audit).toHaveLength(1);

@@ -644,7 +644,7 @@ export function crearApp(sql: Sql, opciones: OpcionesApp = {}): Hono<AppEnv> {
   // --- Bookmarks de empresa (T28; solo SOCIO verificado) ----------------------
   // Perfiles de interés de la empresa sobre `Company_student_rel`. Solo alumnos
   // visibles (activos + consentidos); aislamiento por empresa (se resuelve la
-  // empresa del SOCIO vía `Company_user_rel`).
+  // empresa del SOCIO vía `User.company_id`).
 
   app.get(
     '/api/escaparate/bookmarks',

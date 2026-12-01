@@ -34,12 +34,12 @@ export function proyectarBookmarks(filas: FilaPublica[]): AlumnoPublico[] {
 }
 
 /**
- * Resuelve el id de la empresa asociada a un usuario SOCIO vía `Company_user_rel`.
+ * Resuelve el id de la empresa asociada a un usuario SOCIO vía `User.company_id`.
  * Devuelve `null` si el usuario no está vinculado a ninguna empresa.
  */
 export async function obtenerEmpresaDeUsuario(sql: Sql, userId: string): Promise<string | null> {
-  const filas = await sql<{ company_id: string }[]>`
-    select company_id from "Company_user_rel" where user_id = ${userId} limit 1
+  const filas = await sql<{ company_id: string | null }[]>`
+    select company_id from "User" where id = ${userId}
   `;
   return filas[0]?.company_id ?? null;
 }
