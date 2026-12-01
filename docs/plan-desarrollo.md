@@ -128,8 +128,140 @@ En cada conexión, de forma autónoma:
   revisión 2026-11-26, hallazgo MEDIO 1; con OK del responsable para actualizar el
   test bloqueado `estado.test.ts`.)
 
-> Fases 2 (escaparate/empresas), 3 (automatizaciones/emails) y 4 (chatbot) se
-> detallarán cuando la Fase 1 esté cerrada y revisada.
+> Fases 3 (automatizaciones/emails) y 4 (chatbot) se detallarán cuando la Fase 2
+> esté cerrada y revisada.
+
+## Backlog de tareas (Fase 2 — Escaparate y empresas)
+
+> Detallada el 2026-11-26. **Decisiones de producto tomadas con el responsable:**
+> (1) el escaparate es **solo para empresas autenticadas** (SOCIO verificado), no
+> público en internet; (2) el **frontend** (VanillaJS + TS) se desarrolla **en
+> paralelo** al backend; (3) el **contacto** se hace **revelando el email** del
+> alumno a la empresa cuando el alumno ha consentido (y la privacidad lo permite),
+> no por relay.
+>
+> Convenciones nuevas: endpoints de escaparate bajo `/api/escaparate/*`, todos tras
+> `requiereAuth` + `requiereRol('SOCIO')` + `requiereEmailVerificado`. Siguen TDD y
+> tests bloqueados. El frontend se prueba con vitest (jsdom) y/o E2E.
+
+### Habilitadores
+- [ ] **T21 · Supabase Storage:** abstracción `Almacenamiento` (como
+  `EnviadorEmail`) + implementación Supabase; buckets para **foto de alumno, CV y
+  miniatura de proyecto**; subida (URLs firmadas o proxy) y borrado; guardar la URL
+  en la ficha/proyecto. Tests con doble de almacenamiento.
+- [ ] **T22 · Email real (Resend):** implementación real detrás de `EnviadorEmail`
+  (hoy *noop*), configurada por entorno (API key en `.env`/`.env.local`), para que
+  la **verificación** envíe de verdad en producción. En test/dev se usa el doble.
+
+### Escaparate (lectura; solo SOCIO)
+- [x] **T23 · Privacidad por campo:** define la forma de `Student.privacy`
+  (propuesta: `{ "<campo>": boolean }`, visible por defecto salvo `false`) y aplica
+  el filtrado en la proyección pública. Resuelve el MEDIO 2 aplazado. Test de
+  enforcement (campo privado no aparece). **Hecho:** `campoVisible`,
+  `proyectarAlumnoPublico` (pura, reutilizable) y `CAMPOS_PRIVABLES` en
+  `student.ts`; `obtenerAlumnoPublico` aplica el filtrado. La identidad
+  (`id`/`edition_id`/`nombre`) nunca se oculta. Tests en `tests/model/privacy.test.ts`.
+- [x] **T24 · Ediciones → cards de alumnos:** `GET /api/escaparate/ediciones` y
+  `.../ediciones/:id` devuelven los alumnos **activos + consentidos** de la edición,
+  proyección pública con `privacy` aplicada. Oculta inactivos/no-consentidos/
+  privados. Tests. **Hecho:** `src/model/escaparate.ts` (`agruparEscaparate` pura +
+  `listarEscaparate`/`obtenerEdicionEscaparate` con enforcement en SQL), endpoints
+  bajo `/api/escaparate/*` tras `requiereAuth`+`requiereRol('SOCIO')`+
+  `requiereEmailVerificado`. Reutiliza `proyectarAlumnoPublico` (T23). Tests en
+  `tests/model/escaparate.test.ts` y `tests/controller/escaparate.test.ts`.
+- [x] **T25 · Escaparate de proyectos:** `GET /api/escaparate/proyectos` con
+  miniatura, respetando la visibilidad del alumno dueño. Tests. **Hecho:**
+  `proyectarProyectoEscaparate` (pura: combina los campos públicos del proyecto
+  con la card del alumno dueño vía `proyectarAlumnoPublico`) y
+  `listarProyectosEscaparate` (join `Project`×`Student` con enforcement en SQL:
+  solo dueños activos + consentidos) en `src/model/escaparate.ts`; endpoint
+  `GET /api/escaparate/proyectos` tras `requiereAuth`+`requiereRol('SOCIO')`+
+  `requiereEmailVerificado`. Un proyecto no tiene privacidad propia: se expone
+  solo si su alumno dueño es consultable, y la card del dueño respeta `privacy`.
+  Tests en `tests/model/proyectos-escaparate.test.ts` (puros, verifican el
+  filtrado) y `tests/controller/proyectos-escaparate.test.ts` (permisos +
+  enforcement, requieren BD).
+- [x] **T26 · Búsqueda y filtrado estructurado:** `GET /api/escaparate/alumnos` con
+  filtros combinables (`skill`, `edicion`, `modalidad`, `disponibilidad`,
+  `estado_laboral`), solo sobre visibles. Tests de combinaciones. **Hecho:**
+  `FiltrosAlumno`, `filtrarAlumnosPublicos` (pura, filtrado por campo con AND) y
+  `listarAlumnosEscaparate` (enforcement activo+consentido + `skill` vía `exists`
+  en SQL) en `src/model/escaparate.ts`; endpoint `GET /api/escaparate/alumnos`
+  tras `requiereAuth`+`requiereRol('SOCIO')`+`requiereEmailVerificado`, con
+  `parsearFiltrosAlumno` (valores no válidos → 400). **Privacidad:** un filtro
+  sobre un campo privable (`modalidad`/`disponibilidad`/`estado_laboral`) solo
+  casa si el valor coincide **y** el campo es visible (`privacy[campo] !== false`),
+  para no revelar por inferencia un valor oculto; `edicion` es identidad (siempre
+  visible) y `skill` es relación N:M (sin privacidad propia). Reutiliza
+  `proyectarAlumnoPublico` (T23). Tests en `tests/model/alumnos-escaparate.test.ts`
+  (puros: combinaciones + no-fuga por campo privado) y
+  `tests/controller/alumnos-escaparate.test.ts` (permisos + validación + filtrado
+  combinado, requieren BD).
+- [x] **T27 · Ficha completa para empresa + contacto:** `GET /api/escaparate/alumnos/:id`
+  con la ficha pública (privacy aplicada) **incluyendo el email de contacto** cuando
+  el alumno consintió y no lo marcó privado (contacto por revelación). Tests.
+  **Hecho:** `proyectarAlumnoConContacto` (pura: reutiliza `proyectarAlumnoPublico`
+  y añade `email` solo si `privacy.email !== false`) y `obtenerAlumnoPublicoConContacto`
+  (join `Student`×`User`, mismo enforcement que `obtenerAlumnoPublico`: solo
+  activos + consentidos) en `src/model/student.ts`; endpoint
+  `GET /api/escaparate/alumnos/:id` tras `requiereAuth`+`requiereRol('SOCIO')`+
+  `requiereEmailVerificado` (no consultable o inexistente → 404). El email vive en
+  `User`, no en la ficha, por eso no está en `CAMPOS_PRIVABLES`: su revelación se
+  rige por `campoVisible(privacy, 'email')`. Tests en `tests/model/ficha-contacto.test.ts`
+  (puros: revelación/ocultación del email + privacidad del resto) y
+  `tests/controller/ficha-contacto.test.ts` (permisos + enforcement + revelación,
+  requieren BD).
+
+### Empresa (acciones; solo SOCIO)
+- [x] **T28 · Bookmarks:** `Company_student_rel` — guardar/quitar/listar perfiles de
+  interés de la empresa; solo alumnos visibles; aislamiento por empresa. Tests.
+  **Hecho:** `src/model/bookmark.ts` con `proyectarBookmarks` (pura: cards públicas
+  con privacidad por campo, reutiliza `proyectarAlumnoPublico`),
+  `obtenerEmpresaDeUsuario` (resuelve la empresa del SOCIO vía `Company_user_rel`),
+  `guardarBookmark` (solo si el alumno es consultable = activo + consentido; si no
+  → `sin-alumno`; idempotente vía `on conflict do nothing`; audita INSERT),
+  `quitarBookmark` (idempotente, audita DELETE, aislamiento en el `where`) y
+  `listarBookmarks` (join `Company_student_rel`×`Student` con enforcement en SQL:
+  solo activos + consentidos, aislado por `company_id`, orden por `created_at`).
+  Endpoints `GET/PUT/DELETE /api/escaparate/bookmarks[/:id]` tras
+  `requiereAuth`+`requiereRol('SOCIO')`+`requiereEmailVerificado`; empresa no
+  asociada → 409, alumno no consultable/inexistente al guardar → 404. Tests en
+  `tests/model/bookmark.test.ts` (puros: proyección + privacidad) y
+  `tests/controller/bookmark.test.ts` (permisos + idempotencia + privacidad +
+  no-consultable + aislamiento entre empresas, requieren BD).
+- [x] **T29 · Alumnos en empresas socias:** gestión de `Student.current_company_id`
+  (asignar/quitar, por admin) y sección "alumnos que trabajan en empresas socias".
+  Tests. **Hecho:** `src/model/empleo.ts` con `proyectarAlumnoEnEmpresa`/
+  `proyectarAlumnosEnEmpresas` (puras: card pública + empresa, privacidad por campo
+  aplicada, reutilizan `proyectarAlumnoPublico`), `asignarEmpresaActual`
+  (`'ok' | 'sin-alumno' | 'sin-empresa'`; solo empresas **socias** existentes;
+  audita el UPDATE de `current_company_id`), `quitarEmpresaActual` (pone a `null`,
+  idempotente, audita si cambia) y `listarAlumnosEnEmpresasSocias` (join
+  `Student`×`Company` con enforcement en SQL: solo alumnos consultables
+  activo+consentido cuya empresa actual es socia). Endpoints ADMIN
+  `PUT/DELETE /api/alumnos/:id/empresa-actual` (empresa no socia/inexistente → 400,
+  alumno inexistente → 404) y `GET /api/escaparate/empresas-socias` tras
+  `requiereAuth`+`requiereRol('SOCIO')`+`requiereEmailVerificado`. **Decisiones:**
+  (1) `current_company_id` solo admite empresas con `es_socia = true` (el campo
+  modela empleo en empresa socia); (2) la sección es empresa-facing y respeta la
+  visibilidad del alumno (como el resto del escaparate), así un alumno asignado
+  pero no consultable no aparece. Tests en `tests/model/empleo.test.ts` (puros +
+  BD) y `tests/controller/empleo.test.ts` (permisos + asignar/quitar + validación
+  + enforcement, requieren BD).
+
+### Frontend (VanillaJS + TypeScript) — en paralelo
+- [ ] **T30 · Andamiaje frontend:** bundler (vite), estructura en `src/view/`,
+  build y servir estáticos (dev server + producción desde Hono). Primer render.
+- [ ] **T31 · UI de autenticación:** login/logout y estado de sesión (`/api/me`).
+- [ ] **T32 · UI de la ficha del alumno:** editar ficha, estado, consentimiento,
+  proyectos, skills/idiomas y subidas (foto/CV/miniatura).
+- [ ] **T33 · UI de empresa (escaparate):** cards por edición, búsqueda/filtro,
+  ficha de alumno, bookmarks y contacto.
+- [ ] **T34 · UI de administración:** ediciones, alta de alumnos y empresas,
+  marcado de socia, estados.
+
+> Orden sugerido: T21/T22 (habilitadores) → T23 → T24/T25/T26/T27 → T28/T29. El
+> frontend (T30→T34) avanza en paralelo según haya endpoints; T30 primero.
 
 ## Decisiones de cierre de Fase 1 (revisión 2026-11-26)
 
@@ -146,9 +278,10 @@ Documentadas a raíz de la auditoría `docs/revisiones/2026-11-26.md`:
 
 - **Consentimiento al publicar (MEDIO 1):** RESUELTO en T20 (el responsable dio OK
   para actualizar `estado.test.ts`).
-- **Filtrado `privacy` por campo (MEDIO 2):** APLAZADO a Fase 2, junto con el
-  escaparate/navegación de empresas (su punto de uso real). `obtenerAlumnoPublico`
-  queda como proyección pública mínima por ahora.
+- **Filtrado `privacy` por campo (MEDIO 2):** ~~APLAZADO a Fase 2~~ **RESUELTO en
+  T23** (2026-11-26). Regla: un campo se oculta de la proyección pública solo si
+  `privacy[campo] === false`; la identidad (`id`/`edition_id`/`nombre`) nunca se
+  oculta. `obtenerAlumnoPublico` aplica el filtrado vía `proyectarAlumnoPublico`.
 - **Verificación de email en rutas de admin (MENOR 4):** ACEPTADO como está. El
   admin inicial nace verificado (seed); endurecerlo requeriría tocar tests
   bloqueados y se deja para más adelante si hiciera falta.

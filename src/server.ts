@@ -1,13 +1,23 @@
 import { serve } from '@hono/node-server';
-import { config } from 'dotenv';
+import { serveStatic } from '@hono/node-server/serve-static';
+import { cargarEnv } from './env.js';
 import { createDb } from './model/db.js';
 import { crearApp } from './controller/app.js';
+import { crearEnviador } from './controller/email-resend.js';
 
-// Carga .env (DATABASE_URL, etc.).
-config();
+// Carga el entorno: prod → .env; dev → .env + .env.local (prioridad).
+cargarEnv();
 
 const sql = createDb();
-const app = crearApp(sql);
+const app = crearApp(sql, { enviador: crearEnviador() });
+
+// Frontend (capa Vista): sirve los estáticos de `public/`. Se registra DESPUÉS
+// de las rutas `/api/*`, de modo que la API tiene prioridad; el resto de rutas
+// resuelve a ficheros estáticos y `/` a la SPA. La app usa enrutado por hash,
+// así que el servidor solo sirve `index.html` en la raíz.
+app.get('/', serveStatic({ path: './public/index.html' }));
+app.get('/*', serveStatic({ root: './public' }));
+
 const port = Number(process.env.PORT ?? 3000);
 
 serve({ fetch: app.fetch, port }, (info) => {

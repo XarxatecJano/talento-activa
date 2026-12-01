@@ -8,9 +8,15 @@ import postgres, { type Sql } from 'postgres';
  * aplicación, no la BD.
  *
  * @param url Cadena de conexión. Por defecto, `process.env.DATABASE_URL`.
+ * @param opciones Ajustes opcionales. `max` fija el tamaño del pool; en entorno
+ *   serverless (Vercel) conviene `max: 1` porque cada invocación es efímera y
+ *   comparte el pooler de Supabase.
  * @throws Si la cadena no está definida o está vacía.
  */
-export function createDb(url: string | undefined = process.env.DATABASE_URL): Sql {
+export function createDb(
+  url: string | undefined = process.env.DATABASE_URL,
+  opciones: { max?: number } = {},
+): Sql {
   if (!url || url.trim() === '') {
     throw new Error('DATABASE_URL no está definida');
   }
@@ -21,7 +27,7 @@ export function createDb(url: string | undefined = process.env.DATABASE_URL): Sq
     prepare: false,
     // Supabase exige TLS.
     ssl: 'require',
-    max: 10,
+    max: opciones.max ?? 10,
   });
 }
 

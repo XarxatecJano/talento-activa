@@ -12,12 +12,31 @@ import {
   cambiarEstadoPorUserId,
   cambiarEstadoAlumno,
   obtenerAlumnoPublico,
+  obtenerAlumnoPublicoConContacto,
   borrarAlumnoPorUserId,
   borrarAlumnoPorId,
   registrarConsentimiento,
 } from '../model/student.js';
 import type { CambiosFicha, EstadoStudent } from '../model/student.js';
 import { crearEmpresa, listarEmpresas, obtenerEmpresa, marcarSocia } from '../model/company.js';
+import {
+  listarEscaparate,
+  obtenerEdicionEscaparate,
+  listarProyectosEscaparate,
+  listarAlumnosEscaparate,
+} from '../model/escaparate.js';
+import type { FiltrosAlumno } from '../model/escaparate.js';
+import {
+  obtenerEmpresaDeUsuario,
+  guardarBookmark,
+  quitarBookmark,
+  listarBookmarks,
+} from '../model/bookmark.js';
+import {
+  asignarEmpresaActual,
+  quitarEmpresaActual,
+  listarAlumnosEnEmpresasSocias,
+} from '../model/empleo.js';
 import {
   crearProyecto,
   listarProyectosPorUserId,
@@ -38,6 +57,7 @@ import {
 import { DatosInvalidosError, EmailYaRegistradoError, RecursoDuplicadoError } from '../model/errors.js';
 import { construirCookieSesion, construirCookieBorrado, leerTokenCookie } from './cookie.js';
 import { requiereAuth, requiereRol, requiereEmailVerificado, type AppEnv } from './middleware.js';
+import { esUuid, uuidParam } from './validacion.js';
 
 /**
  * Valida el body de edición de ficha y devuelve los cambios admitidos, o `null`
@@ -77,6 +97,43 @@ function parsearCambiosFicha(body: unknown): CambiosFicha | null {
   }
 
   return Object.keys(cambios).length > 0 ? cambios : null;
+}
+
+/**
+ * Valida los parámetros de búsqueda del escaparate de alumnos (T26) y devuelve
+ * los filtros admitidos, o `null` si algún parámetro presente tiene un valor no
+ * válido. Todos los filtros son opcionales y combinables; sin parámetros devuelve
+ * `{}` (listar todos los visibles). `skill` y `edicion` deben ser UUID (comparan
+ * contra columnas `uuid`): un valor no-UUID se rechaza como dato no válido en
+ * vez de provocar un 500 al llegar a la consulta (revisión 2026-11-26, MEDIO 1).
+ */
+export function parsearFiltrosAlumno(q: Record<string, string>): FiltrosAlumno | null {
+  const filtros: FiltrosAlumno = {};
+
+  const noVacio = (v: string | undefined): v is string => typeof v === 'string' && v.trim() !== '';
+  if (noVacio(q.skill)) {
+    if (!esUuid(q.skill)) return null;
+    filtros.skill = q.skill;
+  } else if ('skill' in q) return null;
+  if (noVacio(q.edicion)) {
+    if (!esUuid(q.edicion)) return null;
+    filtros.edicion = q.edicion;
+  } else if ('edicion' in q) return null;
+
+  if ('modalidad' in q) {
+    if (!['remoto', 'presencial', 'hibrido'].includes(q.modalidad)) return null;
+    filtros.modalidad = q.modalidad as FiltrosAlumno['modalidad'];
+  }
+  if ('estado_laboral' in q) {
+    if (!['buscando', 'trabajando'].includes(q.estado_laboral)) return null;
+    filtros.estado_laboral = q.estado_laboral as FiltrosAlumno['estado_laboral'];
+  }
+  if ('disponibilidad' in q) {
+    if (q.disponibilidad !== 'true' && q.disponibilidad !== 'false') return null;
+    filtros.disponibilidad = q.disponibilidad === 'true';
+  }
+
+  return filtros;
 }
 
 /** Valida el body de edición de proyecto; `null` si inválido o sin campos. */
@@ -240,13 +297,13 @@ export function crearApp(sql: Sql, opciones: OpcionesApp = {}): Hono<AppEnv> {
     return c.json(await listarEdiciones(sql));
   });
 
-  app.get('/api/ediciones/:id', requiereAuth(sql), requiereRol('ADMIN'), async (c) => {
+  app.get('/api/ediciones/:id', requiereAuth(sql), requiereRol('ADMIN'), uuidParam(), async (c) => {
     const ed = await obtenerEdicion(sql, c.req.param('id'));
     if (!ed) return c.json({ error: 'No encontrada' }, 404);
     return c.json(ed);
   });
 
-  app.post('/api/ediciones/:id/cerrar', requiereAuth(sql), requiereRol('ADMIN'), async (c) => {
+  app.post('/api/ediciones/:id/cerrar', requiereAuth(sql), requiereRol('ADMIN'), uuidParam(), async (c) => {
     const actor = c.get('actor');
     const ed = await cerrarEdicion(sql, c.req.param('id'), actor.id);
     if (!ed) return c.json({ error: 'No encontrada' }, 404);
@@ -265,7 +322,7 @@ export function crearApp(sql: Sql, opciones: OpcionesApp = {}): Hono<AppEnv> {
       typeof body.email !== 'string' ||
       typeof body.password !== 'string' ||
       typeof body.nombre !== 'string' ||
-      typeof body.edition_id !== 'string'
+      !esUuid(body.edition_id)
     ) {
       return c.json({ error: 'Datos no válidos' }, 400);
     }
@@ -353,7 +410,7 @@ export function crearApp(sql: Sql, opciones: OpcionesApp = {}): Hono<AppEnv> {
   );
 
   // Admin cambia el estado de cualquier alumno.
-  app.patch('/api/alumnos/:id/estado', requiereAuth(sql), requiereRol('ADMIN'), async (c) => {
+  app.patch('/api/alumnos/:id/estado', requiereAuth(sql), requiereRol('ADMIN'), uuidParam(), async (c) => {
     const actor = c.get('actor');
     const body = (await c.req.json().catch(() => null)) as { estado?: unknown } | null;
     if (!body || (body.estado !== 'activo' && body.estado !== 'inactivo')) {
@@ -416,6 +473,7 @@ export function crearApp(sql: Sql, opciones: OpcionesApp = {}): Hono<AppEnv> {
     requiereAuth(sql),
     requiereRol('ALUMNO'),
     requiereEmailVerificado(sql),
+    uuidParam(),
     async (c) => {
       const actor = c.get('actor');
       const cambios: CambiosProyecto | null = parsearCambiosProyecto(await c.req.json().catch(() => null));
@@ -436,6 +494,7 @@ export function crearApp(sql: Sql, opciones: OpcionesApp = {}): Hono<AppEnv> {
     requiereAuth(sql),
     requiereRol('ALUMNO'),
     requiereEmailVerificado(sql),
+    uuidParam(),
     async (c) => {
       const actor = c.get('actor');
       const borrado = await borrarProyecto(sql, actor.id, c.req.param('id'), actor.id);
@@ -459,10 +518,35 @@ export function crearApp(sql: Sql, opciones: OpcionesApp = {}): Hono<AppEnv> {
   );
 
   // Admin ejerce el borrado de un alumno (derecho al olvido).
-  app.delete('/api/alumnos/:id', requiereAuth(sql), requiereRol('ADMIN'), async (c) => {
+  app.delete('/api/alumnos/:id', requiereAuth(sql), requiereRol('ADMIN'), uuidParam(), async (c) => {
     const actor = c.get('actor');
     const borrado = await borrarAlumnoPorId(sql, c.req.param('id'), actor.id);
     if (!borrado) return c.json({ error: 'No encontrado' }, 404);
+    return c.body(null, 204);
+  });
+
+  // Admin asigna la empresa socia en la que trabaja un alumno (T29). La empresa
+  // debe existir y ser socia (`es_socia`); si no → 400. Alumno inexistente → 404.
+  app.put('/api/alumnos/:id/empresa-actual', requiereAuth(sql), requiereRol('ADMIN'), uuidParam(), async (c) => {
+    const actor = c.get('actor');
+    const body = (await c.req.json().catch(() => null)) as { company_id?: unknown } | null;
+    // `company_id` compara contra una columna `uuid`: exigirlo con formato UUID
+    // evita un 22P02/500 (revisión 2026-11-26, MEDIO 1).
+    if (!body || !esUuid(body.company_id)) {
+      return c.json({ error: 'Datos no válidos' }, 400);
+    }
+    const r = await asignarEmpresaActual(sql, c.req.param('id'), body.company_id, actor.id);
+    if (r === 'sin-alumno') return c.json({ error: 'No encontrado' }, 404);
+    if (r === 'sin-empresa') return c.json({ error: 'Empresa socia no válida' }, 400);
+    return c.body(null, 204);
+  });
+
+  // Admin quita la empresa actual de un alumno (T29). Idempotente. 404 si el
+  // alumno no existe.
+  app.delete('/api/alumnos/:id/empresa-actual', requiereAuth(sql), requiereRol('ADMIN'), uuidParam(), async (c) => {
+    const actor = c.get('actor');
+    const ok = await quitarEmpresaActual(sql, c.req.param('id'), actor.id);
+    if (!ok) return c.json({ error: 'No encontrado' }, 404);
     return c.body(null, 204);
   });
 
@@ -472,10 +556,136 @@ export function crearApp(sql: Sql, opciones: OpcionesApp = {}): Hono<AppEnv> {
     requiereAuth(sql),
     requiereRol('SOCIO'),
     requiereEmailVerificado(sql),
+    uuidParam(),
     async (c) => {
       const alumno = await obtenerAlumnoPublico(sql, c.req.param('id'));
       if (!alumno) return c.json({ error: 'No encontrado' }, 404);
       return c.json(alumno);
+    },
+  );
+
+  // --- Escaparate (lectura; solo SOCIO verificado) ----------------------------
+  // Cards de alumnos consultables (activos + consentidos) agrupadas por edición,
+  // con la privacidad por campo aplicada. No público: tras auth + rol SOCIO +
+  // email verificado.
+
+  app.get(
+    '/api/escaparate/ediciones',
+    requiereAuth(sql),
+    requiereRol('SOCIO'),
+    requiereEmailVerificado(sql),
+    async (c) => c.json(await listarEscaparate(sql)),
+  );
+
+  app.get(
+    '/api/escaparate/ediciones/:id',
+    requiereAuth(sql),
+    requiereRol('SOCIO'),
+    requiereEmailVerificado(sql),
+    uuidParam(),
+    async (c) => {
+      const ed = await obtenerEdicionEscaparate(sql, c.req.param('id'));
+      if (!ed) return c.json({ error: 'No encontrada' }, 404);
+      return c.json(ed);
+    },
+  );
+
+  app.get(
+    '/api/escaparate/proyectos',
+    requiereAuth(sql),
+    requiereRol('SOCIO'),
+    requiereEmailVerificado(sql),
+    async (c) => c.json(await listarProyectosEscaparate(sql)),
+  );
+
+  // Sección "alumnos que trabajan en empresas socias" (T29): solo alumnos
+  // consultables (activos + consentidos) cuya empresa actual es socia, con la
+  // privacidad por campo aplicada.
+  app.get(
+    '/api/escaparate/empresas-socias',
+    requiereAuth(sql),
+    requiereRol('SOCIO'),
+    requiereEmailVerificado(sql),
+    async (c) => c.json(await listarAlumnosEnEmpresasSocias(sql)),
+  );
+
+  // Búsqueda y filtrado estructurado de alumnos (T26): filtros combinables
+  // (skill, edicion, modalidad, disponibilidad, estado_laboral), solo sobre
+  // visibles (activos + consentidos) y con la privacidad por campo aplicada.
+  app.get(
+    '/api/escaparate/alumnos',
+    requiereAuth(sql),
+    requiereRol('SOCIO'),
+    requiereEmailVerificado(sql),
+    async (c) => {
+      const filtros = parsearFiltrosAlumno(c.req.query());
+      if (!filtros) return c.json({ error: 'Datos no válidos' }, 400);
+      return c.json(await listarAlumnosEscaparate(sql, filtros));
+    },
+  );
+
+  // Ficha completa de un alumno para la empresa (T27): proyección pública con la
+  // privacidad por campo aplicada e, incluyendo el email de contacto cuando el
+  // alumno consintió y no lo marcó privado ("contacto por revelación"). Un alumno
+  // no consultable (inactivo o sin consentir) o inexistente → 404.
+  app.get(
+    '/api/escaparate/alumnos/:id',
+    requiereAuth(sql),
+    requiereRol('SOCIO'),
+    requiereEmailVerificado(sql),
+    uuidParam(),
+    async (c) => {
+      const alumno = await obtenerAlumnoPublicoConContacto(sql, c.req.param('id'));
+      if (!alumno) return c.json({ error: 'No encontrado' }, 404);
+      return c.json(alumno);
+    },
+  );
+
+  // --- Bookmarks de empresa (T28; solo SOCIO verificado) ----------------------
+  // Perfiles de interés de la empresa sobre `Company_student_rel`. Solo alumnos
+  // visibles (activos + consentidos); aislamiento por empresa (se resuelve la
+  // empresa del SOCIO vía `User.company_id`).
+
+  app.get(
+    '/api/escaparate/bookmarks',
+    requiereAuth(sql),
+    requiereRol('SOCIO'),
+    requiereEmailVerificado(sql),
+    async (c) => {
+      const companyId = await obtenerEmpresaDeUsuario(sql, c.get('actor').id);
+      if (!companyId) return c.json({ error: 'Empresa no asociada' }, 409);
+      return c.json(await listarBookmarks(sql, companyId));
+    },
+  );
+
+  app.put(
+    '/api/escaparate/bookmarks/:id',
+    requiereAuth(sql),
+    requiereRol('SOCIO'),
+    requiereEmailVerificado(sql),
+    uuidParam(),
+    async (c) => {
+      const actor = c.get('actor');
+      const companyId = await obtenerEmpresaDeUsuario(sql, actor.id);
+      if (!companyId) return c.json({ error: 'Empresa no asociada' }, 409);
+      const r = await guardarBookmark(sql, companyId, c.req.param('id'), actor.id);
+      if (r === 'sin-alumno') return c.json({ error: 'No encontrado' }, 404);
+      return c.body(null, 204);
+    },
+  );
+
+  app.delete(
+    '/api/escaparate/bookmarks/:id',
+    requiereAuth(sql),
+    requiereRol('SOCIO'),
+    requiereEmailVerificado(sql),
+    uuidParam(),
+    async (c) => {
+      const actor = c.get('actor');
+      const companyId = await obtenerEmpresaDeUsuario(sql, actor.id);
+      if (!companyId) return c.json({ error: 'Empresa no asociada' }, 409);
+      await quitarBookmark(sql, companyId, c.req.param('id'), actor.id);
+      return c.body(null, 204);
     },
   );
 
@@ -524,13 +734,13 @@ export function crearApp(sql: Sql, opciones: OpcionesApp = {}): Hono<AppEnv> {
     return c.json(await listarEmpresas(sql));
   });
 
-  app.get('/api/empresas/:id', requiereAuth(sql), requiereRol('ADMIN'), async (c) => {
+  app.get('/api/empresas/:id', requiereAuth(sql), requiereRol('ADMIN'), uuidParam(), async (c) => {
     const empresa = await obtenerEmpresa(sql, c.req.param('id'));
     if (!empresa) return c.json({ error: 'No encontrada' }, 404);
     return c.json(empresa);
   });
 
-  app.patch('/api/empresas/:id', requiereAuth(sql), requiereRol('ADMIN'), async (c) => {
+  app.patch('/api/empresas/:id', requiereAuth(sql), requiereRol('ADMIN'), uuidParam(), async (c) => {
     const actor = c.get('actor');
     const body = (await c.req.json().catch(() => null)) as { es_socia?: unknown } | null;
     if (!body || typeof body.es_socia !== 'boolean') {
@@ -575,6 +785,7 @@ export function crearApp(sql: Sql, opciones: OpcionesApp = {}): Hono<AppEnv> {
       requiereAuth(sql),
       requiereRol('ALUMNO'),
       requiereEmailVerificado(sql),
+      uuidParam(),
       async (c) => {
         const actor = c.get('actor');
         const body = (await c.req.json().catch(() => null)) as { nivel?: unknown } | null;
@@ -595,6 +806,7 @@ export function crearApp(sql: Sql, opciones: OpcionesApp = {}): Hono<AppEnv> {
       requiereAuth(sql),
       requiereRol('ALUMNO'),
       requiereEmailVerificado(sql),
+      uuidParam(),
       async (c) => {
         const ok = await desasociarAlumno(sql, cfg, c.get('actor').id, c.req.param('id'), c.get('actor').id);
         if (!ok) return c.json({ error: 'No encontrado' }, 404);

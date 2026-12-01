@@ -53,10 +53,6 @@
       "sha256": "e45dbdd5e84b744173a1d46aaca0ef07f0753f599458a266770c337693a8c475",
       "lockedAt": "2026-11-26T10:27:40.383Z"
     },
-    "tests/controller/company.test.ts": {
-      "sha256": "b8c310e76806cf6b641e132c64983acf5f94382ae5c2f94913392f9ba49df3d3",
-      "lockedAt": "2026-11-26T10:50:36.574Z"
-    },
     "tests/controller/ficha.test.ts": {
       "sha256": "19e59e543855ed393ca1d2902e366545af42c9d4090d93dc58284aa5a8aa1ca2",
       "lockedAt": "2026-11-26T10:57:03.202Z"
@@ -84,6 +80,86 @@
     "tests/controller/health.test.ts": {
       "sha256": "3c8d99075d84e8f814d2d6e5f16609b5383fe25f6feeb96c2db549b7c1de4e7d",
       "lockedAt": "2026-11-26T12:00:24.650Z"
+    },
+    "tests/model/privacy.test.ts": {
+      "sha256": "931347b3ec4cdd2d0faebc818e7d6ccc3bed3c1d64836fac0161bcf4339d59e8",
+      "lockedAt": "2026-11-26T13:29:50.021Z"
+    },
+    "tests/model/escaparate.test.ts": {
+      "sha256": "6a20ee8730ce8132dabd4632032beccb3e14b2a9f9a906cea9b9f751e64fd9e2",
+      "lockedAt": "2026-11-26T14:06:48.008Z"
+    },
+    "tests/controller/escaparate.test.ts": {
+      "sha256": "fcb3b6fd16ecb393bbd2c780e61242622310f74abec9ea37561107aaa5a83a65",
+      "lockedAt": "2026-11-26T14:06:48.008Z"
+    },
+    "tests/model/proyectos-escaparate.test.ts": {
+      "sha256": "0ec4f613b07e7764836503d07c5d6f7e2bdfcbe0670628f0b5688e8379f96839",
+      "lockedAt": "2026-11-26T15:10:33.661Z"
+    },
+    "tests/controller/proyectos-escaparate.test.ts": {
+      "sha256": "0cc545847b136d4c7d5579891f5f7c5b66862ce16b4fa4161573746bdcd0b3b8",
+      "lockedAt": "2026-11-26T15:10:33.661Z"
+    },
+    "tests/model/alumnos-escaparate.test.ts": {
+      "sha256": "738311bec54c226b01c0232a31c9955cb30a8e3675dd77d1f663ff2a6baa36fc",
+      "lockedAt": "2026-11-26T16:11:31.609Z"
+    },
+    "tests/controller/alumnos-escaparate.test.ts": {
+      "sha256": "b55ff8062c7686ffae48e55e6bceb1a32b74159484bba843298017b305d0c6fe",
+      "lockedAt": "2026-11-26T16:11:31.609Z"
+    },
+    "tests/model/ficha-contacto.test.ts": {
+      "sha256": "f30bddbb5924caac288a8c736aeec64085ef058530f65d9d1d5c1435a3ca6050",
+      "lockedAt": "2026-11-26T17:08:01.993Z"
+    },
+    "tests/controller/ficha-contacto.test.ts": {
+      "sha256": "4eae5d497d740ceeb5c461297c27d87ecdc11306e2d23e8e94da7d298bba44fc",
+      "lockedAt": "2026-11-26T17:08:01.993Z"
+    },
+    "tests/model/bookmark.test.ts": {
+      "sha256": "26c89c6e1abdf47911af0ddd2397958b59648d8ee75397abafc0c687e40297c3",
+      "lockedAt": "2026-11-26T18:09:47.977Z"
+    },
+    "tests/controller/bookmark.test.ts": {
+      "sha256": "f495522ec1c82d0adbdcc5fa834735e5443e0d8a4d641e0142862eff3dcb2786",
+      "lockedAt": "2026-11-26T18:09:47.977Z"
+    },
+    "tests/model/empleo.test.ts": {
+      "sha256": "96bd42d64fe703c676828d7ded623ab276642ef765cfd022e6acb36ffce6e364",
+      "lockedAt": "2026-11-26T19:10:27.341Z"
+    },
+    "tests/controller/empleo.test.ts": {
+      "sha256": "49c68c49afe3818aef8748b31daf0e875a767480aa3ff2b6f7fc51c9a86ace94",
+      "lockedAt": "2026-11-26T19:10:27.342Z"
+    },
+    "tests/controller/validacion.test.ts": {
+      "sha256": "3f56d474cf48a72143e5b0b957cdbd45437c2944cac7a0ada5346e8f2647be40",
+      "lockedAt": "2026-11-27T05:12:35.470Z"
+    },
+    "tests/model/empleo-noop.test.ts": {
+      "sha256": "4dbef80b74eef27a7c99818f5d8ca7e8270e236f6f738612a5b2e37c732e6af7",
+      "lockedAt": "2026-11-27T07:09:01.655Z"
+    },
+    "tests/controller/alta-alumno-edition-uuid.test.ts": {
+      "sha256": "5f91343903e6da608dd4cf2f08ff246dae15389876a85e4639c4f9911f5772e2",
+      "lockedAt": "2026-11-28T05:09:56.477Z"
+    },
+    "tests/controller/uuid-no-valido.test.ts": {
+      "sha256": "203e385da391ae1d4b546750fa119fd90391eb653d8ea518cd4cc34932a3edbd",
+      "lockedAt": "2026-12-01T09:09:24.600Z"
+    },
+    "tests/controller/company.test.ts": {
+      "sha256": "7295aa2561254df81af6190891078a8adfac01e66c7937e06305229c4fc5d4c5",
+      "lockedAt": "2026-12-01T09:24:02.156Z"
+    },
+    "tests/model/empleo-privacidad.test.ts": {
+      "sha256": "a00f30ac949cbf9a605ab67535dda9e2a00adc8eaa46f82d71c5536df1e015a6",
+      "lockedAt": "2026-12-01T09:33:22.993Z"
+    },
+    "tests/model/empleo-socia-primero.test.ts": {
+      "sha256": "75aecc31089dc64c05cf0b5b60c5579660f2709fcd6e1af139f2f4bbf5efabf0",
+      "lockedAt": "2026-12-01T09:33:22.994Z"
     }
   }
 }

@@ -14,6 +14,7 @@ create table if not exists "User" (
     password_hash  text        not null,                 -- Argon2id (nunca en claro)
     rol            text        not null check (rol in ('ADMIN', 'SOCIO', 'ALUMNO')),
     email_verified boolean     not null default false,
+    company_id     uuid,                                   -- empresa del SOCIO (1:N); FK añadida tras "Company"
     created_at     timestamptz not null default now()
 );
 
@@ -42,6 +43,29 @@ create table if not exists "Company" (
     contacto   text,
     created_by uuid    references "User" (id) on delete set null   -- admin que la creó
 );
+
+-- Vínculo SOCIO -> empresa (1:N): un usuario SOCIO pertenece a una sola empresa;
+-- una empresa puede tener varios SOCIO. Reemplaza la antigua puente N:M
+-- "Company_user_rel". FK con ON DELETE CASCADE: al borrar la empresa se borran
+-- sus usuarios SOCIO. Todo idempotente (re-ejecutable en el SQL Editor).
+alter table "User" add column if not exists company_id uuid;
+do $$ begin
+  if not exists (select 1 from pg_constraint where conname = 'user_company_fk') then
+    alter table "User" add constraint user_company_fk
+      foreign key (company_id) references "Company" (id) on delete cascade;
+  end if;
+end $$;
+create index if not exists user_company_idx on "User" (company_id);
+
+-- Migración desde la antigua puente: vuelca el vínculo a "User".company_id y la
+-- elimina. Guardado por existencia para no fallar en re-ejecuciones.
+do $$ begin
+  if exists (select 1 from information_schema.tables where table_name = 'Company_user_rel') then
+    update "User" u set company_id = r.company_id
+      from "Company_user_rel" r where r.user_id = u.id and u.company_id is null;
+    drop table "Company_user_rel";
+  end if;
+end $$;
 
 -- -----------------------------------------------------------------------------
 -- Student (1:1 con User; pertenece a una Edition; opcionalmente empleado en Company socia)
@@ -120,17 +144,6 @@ create table if not exists "Project" (
 );
 
 create index if not exists project_student_idx on "Project" (student_id);
-
--- -----------------------------------------------------------------------------
--- Company_user_rel (N:M: usuarios SOCIO <-> empresas)
--- -----------------------------------------------------------------------------
-create table if not exists "Company_user_rel" (
-    company_id uuid not null references "Company" (id) on delete cascade,
-    user_id    uuid not null references "User" (id)    on delete cascade,
-    primary key (company_id, user_id)
-);
-
-create index if not exists company_user_rel_user_idx on "Company_user_rel" (user_id);
 
 -- -----------------------------------------------------------------------------
 -- Company_student_rel (N:M: bookmarks de empresas sobre alumnos)
@@ -218,7 +231,6 @@ alter table "Skill_student_rel"        enable row level security;
 alter table "Language"                 enable row level security;
 alter table "Language_student_rel"     enable row level security;
 alter table "Project"                  enable row level security;
-alter table "Company_user_rel"         enable row level security;
 alter table "Company_student_rel"      enable row level security;
 alter table "Reminder_state"           enable row level security;
 alter table "Audit_log"                enable row level security;

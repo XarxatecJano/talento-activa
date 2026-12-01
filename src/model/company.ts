@@ -29,9 +29,9 @@ function esUnicidad(err: unknown): boolean {
 }
 
 /**
- * Alta de empresa por invitación: crea la Company, invita un usuario SOCIO y los
- * vincula en Company_user_rel, de forma atómica, auditando el INSERT de Company.
- * Envía la verificación aparte (controlador).
+ * Alta de empresa por invitación: crea la Company, invita un usuario SOCIO y lo
+ * vincula fijando `User.company_id` (1:N), de forma atómica, auditando el INSERT
+ * de Company. Envía la verificación aparte (controlador).
  *
  * @throws {DatosInvalidosError} nombre vacío o datos de usuario inválidos.
  * @throws {EmailYaRegistradoError} email ya registrado.
@@ -57,9 +57,7 @@ export async function crearEmpresa(
         returning ${PROYECCION(tx)}
       `;
       const company = filas[0]!;
-      await tx`
-        insert into "Company_user_rel" (company_id, user_id) values (${company.id}, ${usuario.id})
-      `;
+      await tx`update "User" set company_id = ${company.id} where id = ${usuario.id}`;
       await registrarAuditoria(tx, {
         idUsuario: idActor,
         tabla: 'Company',
