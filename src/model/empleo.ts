@@ -138,7 +138,8 @@ export async function quitarEmpresaActual(
  * (activo + consentido) cuya `current_company_id` apunta a una empresa **socia**,
  * con su empresa y la privacidad por campo aplicada. Enforcement en SQL; los
  * alumnos inactivos/sin consentimiento o cuya empresa no es socia nunca aparecen.
- * Orden: por nombre del alumno.
+ * El **empleo es un campo privable** (OBS 5): un alumno con `privacy.empleo = false`
+ * oculta dónde trabaja y queda fuera de esta sección. Orden: por nombre del alumno.
  */
 export async function listarAlumnosEnEmpresasSocias(sql: Sql): Promise<AlumnoEnEmpresa[]> {
   const filas = await sql<FilaAlumnoEnEmpresa[]>`
@@ -150,6 +151,7 @@ export async function listarAlumnosEnEmpresasSocias(sql: Sql): Promise<AlumnoEnE
     from "Student" s
     join "Company" c on c.id = s.current_company_id
     where s.estado = 'activo' and s.consent_at is not null and c.es_socia = true
+      and (s.privacy -> 'empleo') is distinct from 'false'::jsonb
     order by s.nombre
   `;
   return proyectarAlumnosEnEmpresas(filas);

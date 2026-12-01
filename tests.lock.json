@@ -153,6 +153,10 @@
       "sha256": "7295aa2561254df81af6190891078a8adfac01e66c7937e06305229c4fc5d4c5",
       "lockedAt": "2026-12-01T09:24:02.156Z"
     },
+    "tests/model/empleo-privacidad.test.ts": {
+      "sha256": "a00f30ac949cbf9a605ab67535dda9e2a00adc8eaa46f82d71c5536df1e015a6",
+      "lockedAt": "2026-12-01T09:33:22.993Z"
+    },
     "tests/model/empleo-socia-primero.test.ts": {
       "sha256": "75aecc31089dc64c05cf0b5b60c5579660f2709fcd6e1af139f2f4bbf5efabf0",
       "lockedAt": "2026-12-01T09:33:22.994Z"

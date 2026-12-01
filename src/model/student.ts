@@ -285,6 +285,11 @@ export function borrarAlumnoPorId(sql: Sql, studentId: string, idActor: string |
  * visible por defecto; solo se oculta de la proyección pública si su entrada es
  * exactamente `false` (ver `campoVisible`). Se admite cualquier jsonb por
  * compatibilidad; los valores que no sean `false` no ocultan.
+ *
+ * Claves reconocidas: los campos de `CAMPOS_PRIVABLES`, `email` (contacto por
+ * revelación) y `empleo` (OBS 5; oculta al alumno de la sección "alumnos en
+ * empresas socias"). `empleo` no es una columna de la proyección pública: se
+ * aplica en `listarAlumnosEnEmpresasSocias` (ver `src/model/empleo.ts`).
  */
 export type Privacy = Record<string, unknown>;
 
