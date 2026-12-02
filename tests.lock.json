@@ -172,6 +172,10 @@
     "tests/controller/ficha-url-xss.test.ts": {
       "sha256": "eb5ec76dc8f309a438a14f7e05760e94f8455b7051c5f135770b71f95b61ee02",
       "lockedAt": "2026-12-02T05:09:15.216Z"
+    },
+    "tests/scripts/seed-guard.test.ts": {
+      "sha256": "df075928891df37c1ed865be4017826c186d6c4b16968df4ade5690584792ce4",
+      "lockedAt": "2026-12-02T06:08:51.252Z"
     }
   }
 }
