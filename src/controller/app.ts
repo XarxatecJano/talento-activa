@@ -371,9 +371,14 @@ export function crearApp(sql: Sql, opciones: OpcionesApp = {}): Hono<AppEnv> {
       const actor = c.get('actor');
       const cambios = parsearCambiosFicha(await c.req.json().catch(() => null));
       if (!cambios) return c.json({ error: 'Datos no válidos' }, 400);
-      const ficha = await actualizarFicha(sql, actor.id, cambios, actor.id);
-      if (!ficha) return c.json({ error: 'Ficha no encontrada' }, 404);
-      return c.json(ficha);
+      try {
+        const ficha = await actualizarFicha(sql, actor.id, cambios, actor.id);
+        if (!ficha) return c.json({ error: 'Ficha no encontrada' }, 404);
+        return c.json(ficha);
+      } catch (err) {
+        if (err instanceof DatosInvalidosError) return c.json({ error: err.message }, 400);
+        throw err;
+      }
     },
   );
 

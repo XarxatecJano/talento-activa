@@ -160,6 +160,18 @@
     "tests/model/empleo-socia-primero.test.ts": {
       "sha256": "75aecc31089dc64c05cf0b5b60c5579660f2709fcd6e1af139f2f4bbf5efabf0",
       "lockedAt": "2026-12-01T09:33:22.994Z"
+    },
+    "tests/model/url-ficha.test.ts": {
+      "sha256": "9bedbfa82377d9b3a1cec38ab510c6546289d68ac25fa0bd3d57b8c8254744ec",
+      "lockedAt": "2026-12-02T05:09:15.216Z"
+    },
+    "tests/model/project-thumbnail.test.ts": {
+      "sha256": "f952af907c1b085a5ef47b7cfaf3fdc869c7e19af417e7d0ac128fb03d7f9ac6",
+      "lockedAt": "2026-12-02T05:09:15.216Z"
+    },
+    "tests/controller/ficha-url-xss.test.ts": {
+      "sha256": "eb5ec76dc8f309a438a14f7e05760e94f8455b7051c5f135770b71f95b61ee02",
+      "lockedAt": "2026-12-02T05:09:15.216Z"
     }
   }
 }

@@ -2,6 +2,7 @@ import type { Sql, ISql } from 'postgres';
 import { insertarUsuario } from './user.js';
 import type { UsuarioPublico } from './user.js';
 import { registrarAuditoria } from './audit.js';
+import { validarUrlOpcional } from './project.js';
 import { DatosInvalidosError, EmailYaRegistradoError } from './errors.js';
 
 const UNIQUE_VIOLATION = '23505';
@@ -66,6 +67,29 @@ export interface CambiosFicha {
   privacy?: Record<string, unknown>;
 }
 
+/**
+ * Campos de la ficha que son URLs y deben validarse como http(s) antes de
+ * persistirse. Cierra el XSS almacenado señalado en la revisión 2026-12-01
+ * (ALTO 1): un `javascript:`/`data:` guardado aquí se pintaría como `href`/`src`
+ * en la UI de empresa y se ejecutaría en la sesión del SOCIO.
+ */
+export const CAMPOS_URL_FICHA = ['foto_url', 'cv_url', 'linkedin', 'github'] as const;
+export type CampoUrlFicha = (typeof CAMPOS_URL_FICHA)[number];
+
+/**
+ * Valida las URLs de la ficha presentes en `cambios` (solo los campos enviados).
+ * Un campo URL ausente o `null` pasa (null borra el campo); cualquier otro valor
+ * debe ser una URL http(s) bien formada (ver `validarUrlOpcional`). Función pura.
+ * @throws {DatosInvalidosError} si algún campo URL no es http(s).
+ */
+export function validarUrlsFicha(cambios: CambiosFicha): void {
+  for (const campo of CAMPOS_URL_FICHA) {
+    if (Object.prototype.hasOwnProperty.call(cambios, campo)) {
+      validarUrlOpcional(cambios[campo]);
+    }
+  }
+}
+
 const PROY_FICHA = (sql: ISql) => sql`
   id, user_id, edition_id, current_company_id, nombre, foto_url, bio, ubicacion,
   disponibilidad_traslado, modalidad, estado_laboral, cv_url, linkedin, github,
@@ -94,6 +118,7 @@ export async function actualizarFicha(
   cambios: CambiosFicha,
   idActor: string | null,
 ): Promise<FichaStudent | null> {
+  validarUrlsFicha(cambios);
   const resultado = await sql.begin(async (tx) => {
     const previas = await tx<FichaStudent[]>`
       select ${PROY_FICHA(tx)} from "Student" where user_id = ${userId} for update

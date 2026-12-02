@@ -47,6 +47,18 @@ export function validarUrl(url: unknown): void {
 }
 
 /**
+ * Valida una URL **opcional** (nullable): `null`/`undefined` pasan (campo ausente o
+ * borrado); cualquier otro valor debe ser una URL http(s) bien formada. Reutilizado
+ * por la miniatura de proyecto y por los campos URL de la ficha del alumno para
+ * cerrar el XSS almacenado (revisión 2026-12-01, ALTO 1): impide persistir
+ * `javascript:`/`data:` que la UI de empresa pintaría en `href`/`src`.
+ */
+export function validarUrlOpcional(url: unknown): void {
+  if (url === null || url === undefined) return;
+  validarUrl(url);
+}
+
+/**
  * Crea un proyecto para el alumno dueño (`userId`). Valida la URL y audita el
  * INSERT. La miniatura (`thumbnail_url`) es una subida manual (1ª iteración).
  * @returns el proyecto, o `null` si el usuario no tiene ficha de alumno.
@@ -60,6 +72,7 @@ export async function crearProyecto(
   const titulo = datos.titulo.trim();
   if (titulo.length === 0) throw new DatosInvalidosError('El título es obligatorio.');
   validarUrl(datos.url);
+  validarUrlOpcional(datos.thumbnail_url);
 
   const resultado = await sql.begin(async (tx) => {
     const st = await tx<{ id: string }[]>`select id from "Student" where user_id = ${userId}`;
@@ -106,6 +119,7 @@ export async function actualizarProyecto(
   idActor: string | null,
 ): Promise<Project | null> {
   if (cambios.url !== undefined) validarUrl(cambios.url);
+  if (cambios.thumbnail_url !== undefined) validarUrlOpcional(cambios.thumbnail_url);
   if (cambios.titulo !== undefined && cambios.titulo.trim() === '') {
     throw new DatosInvalidosError('El título no puede estar vacío.');
   }
