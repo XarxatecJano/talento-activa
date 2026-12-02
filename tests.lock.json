@@ -176,6 +176,10 @@
     "tests/scripts/seed-guard.test.ts": {
       "sha256": "df075928891df37c1ed865be4017826c186d6c4b16968df4ade5690584792ce4",
       "lockedAt": "2026-12-02T06:08:51.252Z"
+    },
+    "tests/scripts/hash-input.test.ts": {
+      "sha256": "21b0c39666e3d835c485186a2f76369d84600cd9837feb74a135def9962dc614",
+      "lockedAt": "2026-12-02T13:08:23.023Z"
     }
   }
 }
