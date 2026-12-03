@@ -11,7 +11,7 @@
 //
 import { createInterface } from 'node:readline';
 import { hashPassword } from '../src/model/password.js';
-import { resolverPasswordEntrada, EntradaPasswordError } from '../src/hash-input.js';
+import { resolverPasswordEntrada, EntradaPasswordError, enmascararEco } from '../src/hash-input.js';
 
 /** Lee stdin hasta EOF (tubería/fichero) y devuelve su contenido, o `undefined` si no hay. */
 function leerStdinCanalizado(): Promise<string | undefined> {
@@ -27,13 +27,24 @@ function leerStdinCanalizado(): Promise<string | undefined> {
 /** Pide la contraseña por un prompt interactivo sin eco (TTY). */
 function pedirPasswordSinEco(): Promise<string> {
   return new Promise((resolve) => {
-    const rl = createInterface({ input: process.stdin, output: process.stdout, terminal: true });
-    const salida = process.stdout as NodeJS.WriteStream & { _writeToOutput?: (s: string) => void };
-    // Silencia el eco de lo que se teclea (solo deja ver el prompt).
-    salida._writeToOutput = (fragmento: string) => {
-      if (fragmento.includes('Contraseña')) process.stdout.write(fragmento);
+    // `_writeToOutput` es un método de la INSTANCIA de readline (no del stream):
+    // readline llama a `this._writeToOutput(frag)` para pintar el eco y refrescar
+    // la línea. Lo interceptamos aquí para descartar todo el eco.
+    const rl = createInterface({
+      input: process.stdin,
+      output: process.stdout,
+      terminal: true,
+    }) as ReturnType<typeof createInterface> & { _writeToOutput: (s: string) => void };
+    // El prompt se escribe UNA sola vez a mano; readline recibe prompt vacío.
+    process.stdout.write('Contraseña: ');
+    // Descarta todo el eco de readline (ver `enmascararEco`): ni los caracteres
+    // tecleados ni un refresco de línea (prompt + buffer) pueden volcarse. Como
+    // readline no emite nada, el prompt escrito arriba no se borra ni reescribe.
+    rl._writeToOutput = (fragmento: string) => {
+      const visible = enmascararEco(fragmento);
+      if (visible !== '') process.stdout.write(visible);
     };
-    rl.question('Contraseña: ', (respuesta) => {
+    rl.question('', (respuesta) => {
       process.stdout.write('\n');
       rl.close();
       resolve(respuesta);

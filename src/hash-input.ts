@@ -44,3 +44,23 @@ export function resolverPasswordEntrada(fuentes: FuentesPassword): string {
       'quede en el historial de la shell ni sea visible en `ps`.',
   );
 }
+
+/**
+ * Decide qué escribir en la terminal por cada fragmento que readline quiere
+ * emitir durante la lectura interactiva de la contraseña, enmascarando SIEMPRE
+ * lo tecleado: devuelve la cadena vacía (no hay eco).
+ *
+ * El defecto que corrige (MENOR 1, revisión 2026-12-02) venía de filtrar el eco
+ * por contenido (`fragmento.includes('Contraseña')`): readline no solo escribe
+ * carácter a carácter, también refresca la línea entera (al pulsar retroceso o
+ * mover el cursor) reescribiendo `prompt + buffer` en un único fragmento que sí
+ * contenía «Contraseña» y, por tanto, volcaba la contraseña tecleada.
+ *
+ * Al descartar todo el eco de readline, ningún fragmento —ni el de un refresco—
+ * puede revelar lo tecleado. El prompt se escribe aparte, una sola vez, antes de
+ * leer; como readline no emite nada (ni secuencias de control), ese prompt no se
+ * borra ni se reescribe.
+ */
+export function enmascararEco(_fragmento: string): string {
+  return '';
+}
