@@ -21,9 +21,25 @@ export class SeedEnProduccionError extends Error {
 /**
  * Extrae el host de una URL de conexión Postgres (`postgres://user:pass@host:port/db`).
  * Devuelve el host en minúsculas, o `null` si no se puede determinar.
+ *
+ * Usa el parser WHATWG (`new URL`), que resuelve correctamente el host aunque la
+ * contraseña contenga `@`/`:` sin codificar (toma el último `@` como separador) y
+ * soporta IPv6. Si la cadena no es parseable como URL, cae a una regex de respaldo.
+ * El parser no normaliza a minúsculas en esquemas no especiales (`postgres:`), por
+ * eso se fuerza `toLowerCase()`.
  */
 export function extraerHost(databaseUrl: string | undefined | null): string | null {
   if (!databaseUrl) return null;
+  try {
+    const { hostname } = new URL(databaseUrl);
+    if (hostname) {
+      // Los hosts IPv6 llegan entre corchetes (`[::1]`); se devuelven sin ellos.
+      const host = hostname.replace(/^\[(.+)\]$/, '$1');
+      return host.toLowerCase();
+    }
+  } catch {
+    // Cadena no parseable por el parser WHATWG: se usa la regex de respaldo.
+  }
   const m = databaseUrl.match(/@([^:/?#]+)/);
   return m?.[1]?.toLowerCase() ?? null;
 }

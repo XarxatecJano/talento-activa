@@ -184,6 +184,10 @@
     "tests/scripts/hash-eco.test.ts": {
       "sha256": "eca47091c887d268ed2446f4c4600446129e872e36b4b2fee7b4405eee41a05d",
       "lockedAt": "2026-12-03T05:10:13.551Z"
+    },
+    "tests/scripts/seed-guard-url.test.ts": {
+      "sha256": "3dfe46976d8c15c536b81fa24b79ba1073c4b21491e834d7a798ab81489e7121",
+      "lockedAt": "2026-12-03T06:08:16.601Z"
     }
   }
 }
