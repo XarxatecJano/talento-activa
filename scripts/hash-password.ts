@@ -38,8 +38,13 @@ function pedirPasswordSinEco(): Promise<string> {
     // El prompt se escribe UNA sola vez a mano; readline recibe prompt vacío.
     process.stdout.write('Contraseña: ');
     // Descarta todo el eco de readline (ver `enmascararEco`): ni los caracteres
-    // tecleados ni un refresco de línea (prompt + buffer) pueden volcarse. Como
-    // readline no emite nada, el prompt escrito arriba no se borra ni reescribe.
+    // tecleados ni un refresco de línea (prompt + buffer) pueden volcarse, así
+    // que no se emite ningún carácter de la contraseña. Matiz: `_writeToOutput`
+    // solo intercepta la escritura de TEXTO; los refrescos de línea de readline
+    // (p. ej. al pulsar retroceso) mueven el cursor y borran la línea con
+    // secuencias de control (cursorTo/clearScreenDown) que van directas al
+    // stream, no por este hook, de modo que el prompt escrito arriba SÍ se borra
+    // visualmente. Se acepta como cosmético: no filtra la contraseña.
     rl._writeToOutput = (fragmento: string) => {
       const visible = enmascararEco(fragmento);
       if (visible !== '') process.stdout.write(visible);

@@ -58,8 +58,13 @@ export function resolverPasswordEntrada(fuentes: FuentesPassword): string {
  *
  * Al descartar todo el eco de readline, ningún fragmento —ni el de un refresco—
  * puede revelar lo tecleado. El prompt se escribe aparte, una sola vez, antes de
- * leer; como readline no emite nada (ni secuencias de control), ese prompt no se
- * borra ni se reescribe.
+ * leer. Matiz: este hook (`_writeToOutput`) solo intercepta la escritura de
+ * TEXTO; los refrescos de línea de readline (al pulsar retroceso o mover el
+ * cursor) mueven el cursor y borran la línea con secuencias de control
+ * (cursorTo/clearScreenDown) que van directas al stream, así que el prompt sí se
+ * borra visualmente. Es cosmético: no se emite ningún carácter de la contraseña;
+ * la columna del cursor solo delata, de forma transitoria, la longitud del
+ * buffer, algo inherente a cualquier prompt con cursor.
  */
 export function enmascararEco(_fragmento: string): string {
   return '';
