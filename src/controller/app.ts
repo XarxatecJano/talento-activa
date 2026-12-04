@@ -57,6 +57,7 @@ import {
 import { DatosInvalidosError, EmailYaRegistradoError, RecursoDuplicadoError } from '../model/errors.js';
 import { construirCookieSesion, construirCookieBorrado, leerTokenCookie } from './cookie.js';
 import { requiereAuth, requiereRol, requiereEmailVerificado, type AppEnv } from './middleware.js';
+import { cabecerasSeguridad } from './security-headers.js';
 import { esUuid, uuidParam } from './validacion.js';
 
 /**
@@ -171,6 +172,11 @@ export interface OpcionesApp {
 export function crearApp(sql: Sql, opciones: OpcionesApp = {}): Hono<AppEnv> {
   const enviador = opciones.enviador ?? enviadorNoop;
   const app = new Hono<AppEnv>();
+
+  // Cabeceras de seguridad (defensa en profundidad) en TODAS las respuestas.
+  // Resuelve la OBSERVACIÓN 7 (revisión 2026-12-01). En Vercel, los estáticos de
+  // `public/` se sirven desde la CDN sin pasar por aquí: ver `vercel.json`.
+  app.use('*', cabecerasSeguridad());
 
   // GET /api/health — señal de vida (sin autenticación).
   app.get('/api/health', (c) => c.json({ status: 'ok' }));

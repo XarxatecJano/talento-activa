@@ -188,6 +188,10 @@
     "tests/scripts/seed-guard-url.test.ts": {
       "sha256": "3dfe46976d8c15c536b81fa24b79ba1073c4b21491e834d7a798ab81489e7121",
       "lockedAt": "2026-12-03T06:08:16.601Z"
+    },
+    "tests/controller/security-headers.test.ts": {
+      "sha256": "4e741d6d08f9f2ea45aea16307e2f3a335cb3a84ad474c942c0a3b31f17c3525",
+      "lockedAt": "2026-12-04T08:09:25.170Z"
     }
   }
 }
