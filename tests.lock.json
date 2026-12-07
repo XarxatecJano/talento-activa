@@ -196,6 +196,10 @@
     "tests/controller/socios-equipo.test.ts": {
       "sha256": "5cf298c44c420c9615be464bd89ea2df14a92a8f553b2cd591502084864a8112",
       "lockedAt": "2026-12-07T11:33:37.602Z"
+    },
+    "tests/controller/verify-resend.test.ts": {
+      "sha256": "f4c2e60bfb2d5c428039cfcdc1596b0425065f520214cccfe8750912706a9f05",
+      "lockedAt": "2026-12-07T11:52:53.818Z"
     }
   }
 }

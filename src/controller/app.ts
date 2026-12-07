@@ -3,7 +3,7 @@ import type { Sql } from 'postgres';
 import { autenticar } from './auth.js';
 import { crearSesion, eliminarSesionPorToken } from '../model/session.js';
 import { obtenerUsuarioPublico, crearUsuario, esRol } from '../model/user.js';
-import { crearTokenVerificacion, verificarEmail } from '../model/email_verification.js';
+import { crearTokenVerificacion, verificarEmail, prepararReenvioVerificacion } from '../model/email_verification.js';
 import { crearEdicion, listarEdiciones, obtenerEdicion, cerrarEdicion } from '../model/edition.js';
 import {
   crearAlumno,
@@ -251,6 +251,26 @@ export function crearApp(sql: Sql, opciones: OpcionesApp = {}): Hono<AppEnv> {
     }
     const ok = await verificarEmail(sql, body.token);
     if (!ok) return c.json({ error: 'Token no válido o caducado' }, 400);
+    return c.json({ ok: true }, 200);
+  });
+
+  // POST /api/auth/verify/resend — solicita un nuevo enlace de verificación.
+  // Público (el usuario puede haber perdido o dejado caducar el anterior). Responde
+  // SIEMPRE genérico (anti-enumeración): no revela si el email existe ni si ya está
+  // verificado. Si procede, invalida el token anterior y envía uno nuevo.
+  app.post('/api/auth/verify/resend', async (c) => {
+    const body = (await c.req.json().catch(() => null)) as { email?: unknown } | null;
+    if (!body || typeof body.email !== 'string') {
+      return c.json({ error: 'Datos no válidos' }, 400);
+    }
+    const pendiente = await prepararReenvioVerificacion(sql, body.email);
+    if (pendiente) {
+      try {
+        await enviador.enviarVerificacion(body.email, pendiente.token);
+      } catch {
+        /* el fallo de envío no cambia la respuesta genérica */
+      }
+    }
     return c.json({ ok: true }, 200);
   });
 

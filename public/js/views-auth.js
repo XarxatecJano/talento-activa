@@ -67,9 +67,20 @@ function logo(inverso) {
 }
 
 // Página de verificación de email: token por querystring (?verify=TOKEN) o manual.
+// Si el enlace ha caducado (plazo de 120 h) o no llegó, se puede solicitar uno nuevo.
 export function vistaVerificar(token, onDone) {
   const input = el('input', { type: 'text', placeholder: 'Pega aquí el token del email', value: token || '' });
   const estado = el('div');
+  // Bloque de reenvío (oculto hasta que haga falta o lo pida el usuario).
+  const reenvioEmail = el('input', { type: 'email', placeholder: 'tucorreo@empresa.com' });
+  const reenvioBtn = el('button.btn.block', { onclick: solicitarEnlace }, 'Enviar nuevo enlace');
+  const reenvio = el('div.card', { class: 'hidden', style: 'margin-top:16px;background:var(--surface-2)' }, [
+    el('label', { text: 'Solicitar un nuevo enlace' }),
+    el('p.hint', { style: 'margin:0 0 10px', text: 'Te enviaremos un enlace de verificación nuevo (válido 120 horas).' }),
+    campo('Tu email', reenvioEmail),
+    reenvioBtn,
+  ]);
+
   async function verificar() {
     try {
       await api('/auth/verify', { method: 'POST', body: { token: input.value.trim() } });
@@ -77,9 +88,24 @@ export function vistaVerificar(token, onDone) {
       toastOk('Email verificado, ya puedes entrar');
       setTimeout(onDone, 1200);
     } catch (err) {
-      toastErr(err.message || 'Token no válido');
+      toastErr(err.message || 'Token no válido o caducado');
+      reenvio.classList.remove('hidden'); // ofrece reenvío al fallar
     }
   }
+  async function solicitarEnlace() {
+    if (!reenvioEmail.value.trim()) { toastErr('Indica tu email'); return; }
+    reenvioBtn.disabled = true;
+    try {
+      await api('/auth/verify/resend', { method: 'POST', body: { email: reenvioEmail.value.trim() } });
+      // Respuesta genérica (anti-enumeración): el mensaje no revela si el email existe.
+      toastOk('Si tu cuenta está pendiente, te hemos enviado un enlace nuevo');
+    } catch (err) {
+      toastErr(err.message || 'No se pudo solicitar el enlace');
+    } finally {
+      reenvioBtn.disabled = false;
+    }
+  }
+
   if (token) verificar();
   return el('div.auth-form-side', { style: 'min-height:100vh' }, [
     el('div.auth-card.card.pad-lg', {}, [
@@ -88,7 +114,12 @@ export function vistaVerificar(token, onDone) {
       campo('Token de verificación', input),
       el('button.btn.primary.block', { onclick: verificar }, 'Verificar'),
       el('div', { style: 'margin-top:14px' }, [estado]),
-      el('p.hint', { style: 'margin-top:14px' }, [el('a', { href: '#/login', text: '← Volver al acceso' })]),
+      reenvio,
+      el('p.hint', { style: 'margin-top:14px' }, [
+        el('a', { href: '#', onclick: (e) => { e.preventDefault(); reenvio.classList.remove('hidden'); reenvioEmail.focus(); }, text: '¿No te llegó o caducó? Solicitar nuevo enlace' }),
+        el('span', { text: '  ·  ' }),
+        el('a', { href: '#/login', text: 'Volver al acceso' }),
+      ]),
     ]),
   ]);
 }
