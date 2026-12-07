@@ -14,6 +14,7 @@ create table if not exists "User" (
     password_hash  text        not null,                 -- Argon2id (nunca en claro)
     rol            text        not null check (rol in ('ADMIN', 'SOCIO', 'ALUMNO')),
     email_verified boolean     not null default false,
+    must_change_password boolean not null default false,  -- true al crear por invitación; false tras el 1er cambio
     company_id     uuid,                                   -- empresa del SOCIO (1:N); FK añadida tras "Company"
     created_at     timestamptz not null default now()
 );
@@ -56,6 +57,10 @@ do $$ begin
   end if;
 end $$;
 create index if not exists user_company_idx on "User" (company_id);
+
+-- Cambio de contraseña obligatorio en el primer acceso (cuentas creadas por el
+-- admin/socio con una contraseña inicial). Idempotente para BDs ya creadas.
+alter table "User" add column if not exists must_change_password boolean not null default false;
 
 -- Migración desde la antigua puente: vuelca el vínculo a "User".company_id y la
 -- elimina. Guardado por existencia para no fallar en re-ejecuciones.
@@ -186,6 +191,21 @@ create table if not exists "Email_verification_token" (
 create index if not exists email_verification_token_user_idx on "Email_verification_token" (user_id);
 
 -- -----------------------------------------------------------------------------
+-- Password_reset_token (recuperación de contraseña por email; un solo uso)
+-- Mismo patrón que la verificación: se guarda SOLO el SHA-256 del token.
+-- -----------------------------------------------------------------------------
+create table if not exists "Password_reset_token" (
+    id           uuid        primary key default gen_random_uuid(),
+    user_id      uuid        not null references "User" (id) on delete cascade,
+    token_sha256 text        not null unique,            -- SHA-256 hex, un solo uso
+    expires_at   timestamptz not null,
+    used_at      timestamptz,                            -- null si no usado
+    created_at   timestamptz not null default now()
+);
+
+create index if not exists password_reset_token_user_idx on "Password_reset_token" (user_id);
+
+-- -----------------------------------------------------------------------------
 -- Reminder_state (1:1 con Student; ciclo de recordatorios)
 -- -----------------------------------------------------------------------------
 create table if not exists "Reminder_state" (
@@ -193,8 +213,12 @@ create table if not exists "Reminder_state" (
     invited_at             timestamptz,
     recordatorios_enviados int         not null default 0,
     filled_at              timestamptz,
-    estado                 text        not null default 'pendiente' check (estado in ('pendiente', 'completado', 'inactivo'))
+    estado                 text        not null default 'pendiente' check (estado in ('pendiente', 'completado', 'inactivo')),
+    last_annual_at         timestamptz  -- último recordatorio anual enviado (Fase 3, T38)
 );
+
+-- Migración idempotente para bases ya existentes (añade la columna del anual).
+alter table "Reminder_state" add column if not exists last_annual_at timestamptz;
 
 -- -----------------------------------------------------------------------------
 -- Audit_log (trazabilidad de mutaciones; NUNCA guardar el hash de contraseña)

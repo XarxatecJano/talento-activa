@@ -145,13 +145,32 @@ En cada conexión, de forma autónoma:
 > tests bloqueados. El frontend se prueba con vitest (jsdom) y/o E2E.
 
 ### Habilitadores
-- [ ] **T21 · Supabase Storage:** abstracción `Almacenamiento` (como
+- [x] **T21 · Supabase Storage:** abstracción `Almacenamiento` (como
   `EnviadorEmail`) + implementación Supabase; buckets para **foto de alumno, CV y
   miniatura de proyecto**; subida (URLs firmadas o proxy) y borrado; guardar la URL
-  en la ficha/proyecto. Tests con doble de almacenamiento.
-- [ ] **T22 · Email real (Resend):** implementación real detrás de `EnviadorEmail`
+  en la ficha/proyecto. Tests con doble de almacenamiento. **Hecho:**
+  `src/controller/storage.ts` (interfaz `Almacenamiento`, `TipoArchivo`,
+  `validarArchivo` — whitelist content-type + límites 5/10 MB, doble en memoria
+  `crearAlmacenamientoMemoria`, `generarPath`/`pathDesdeUrl`/`pathBorrableSeguro`)
+  y `storage-supabase.ts` (impl REST Supabase vía `fetch` + raíz de composición
+  `crearAlmacenamiento()`, memoria si faltan env vars). **Subida por proxy**: el
+  backend recibe multipart y reenvía a Storage; nunca expone claves al cliente.
+  Endpoints `POST /api/alumnos/me/foto|cv` y `.../proyectos/:id/miniatura`
+  (ALUMNO dueño + email verificado), que reutilizan `actualizarFicha`/
+  `actualizarProyecto` (auditan) y aplican `bodyLimit`. **Seguridad (revisión
+  2026-12-07):** el path incrusta el id del dueño (`<bucket>/<ownerId>/<uuid>.ext`)
+  y el borrado al reemplazar pasa por `pathBorrableSeguro` (solo objetos del propio
+  actor) → cierra IDOR de borrado cruzado; `bodyLimit` 11 MB evita DoS de memoria.
+  Tests en `tests/controller/storage.test.ts` (puros) y `storage-upload.test.ts`
+  (endpoint, requieren BD), **bloqueados**.
+- [x] **T22 · Email real (Resend):** implementación real detrás de `EnviadorEmail`
   (hoy *noop*), configurada por entorno (API key en `.env`/`.env.local`), para que
   la **verificación** envíe de verdad en producción. En test/dev se usa el doble.
+  **Hecho:** `src/controller/email-resend.ts` — `crearEnviador()` (raíz de
+  composición) devuelve un enviador que manda vía la API REST de Resend (`fetch`,
+  sin dependencias) cuando están `RESEND_API_KEY`+`RESEND_FROM`+`APP_URL`, y el
+  `enviadorNoop` en otro caso. Cubre verificación y reseteo de contraseña con
+  plantilla HTML de marca (navy/magenta). `.env.example` documenta las variables.
 
 ### Escaparate (lectura; solo SOCIO)
 - [x] **T23 · Privacidad por campo:** define la forma de `Student.privacy`
@@ -249,19 +268,112 @@ En cada conexión, de forma autónoma:
   BD) y `tests/controller/empleo.test.ts` (permisos + asignar/quitar + validación
   + enforcement, requieren BD).
 
-### Frontend (VanillaJS + TypeScript) — en paralelo
-- [ ] **T30 · Andamiaje frontend:** bundler (vite), estructura en `src/view/`,
-  build y servir estáticos (dev server + producción desde Hono). Primer render.
-- [ ] **T31 · UI de autenticación:** login/logout y estado de sesión (`/api/me`).
-- [ ] **T32 · UI de la ficha del alumno:** editar ficha, estado, consentimiento,
-  proyectos, skills/idiomas y subidas (foto/CV/miniatura).
-- [ ] **T33 · UI de empresa (escaparate):** cards por edición, búsqueda/filtro,
-  ficha de alumno, bookmarks y contacto.
-- [ ] **T34 · UI de administración:** ediciones, alta de alumnos y empresas,
-  marcado de socia, estados.
+### Frontend (VanillaJS) — en paralelo
+> **Desviación de diseño (acordada en desarrollo):** el frontend se implementó en
+> **JS plano (módulos ES servidos estáticos desde `public/`), sin vite ni un paso
+> de compilación TypeScript**. La SPA usa enrutado por hash, `public/js/core.js`
+> (cliente API + helpers DOM) y una vista por rol (`views-auth/alumno/empresa/
+> admin.js`). Hono sirve `public/` tras las rutas `/api/*` (`src/server.ts`); en
+> Vercel los estáticos van por CDN. Se mantiene así por simplicidad; T30 queda
+> cubierto por esta estructura (sin bundler).
+
+- [x] **T30 · Andamiaje frontend:** estructura en `public/` + `public/js/`, servir
+  estáticos desde Hono (dev y prod) con enrutado por hash. Primer render. **Hecho**
+  (como JS plano sin vite, ver desviación arriba).
+- [x] **T31 · UI de autenticación:** login/logout y estado de sesión (`/api/me`).
+  **Hecho:** `public/js/views-auth.js` — login, verificación, olvido/reset de
+  contraseña y cambio obligatorio en el primer acceso; `core.js` resuelve la sesión
+  vía `/api/me`.
+- [x] **T32 · UI de la ficha del alumno:** editar ficha, estado, consentimiento,
+  proyectos, skills/idiomas y subidas (foto/CV/miniatura). **Hecho:**
+  `public/js/views-alumno.js` con pestañas ficha/proyectos/skills-idiomas/privacidad/
+  cuenta, consentimiento RGPD, estado activo/inactivo y derecho al olvido. **Subidas
+  (2026-12-07):** `apiUpload` (multipart) en `core.js` + botones de subida de foto y
+  CV en la ficha y de miniatura al editar un proyecto, cableados a los endpoints T21
+  (`/api/alumnos/me/foto|cv`, `.../proyectos/:id/miniatura`); conviven con el pegado
+  manual de URL.
+- [x] **T33 · UI de empresa (escaparate):** cards por edición, búsqueda/filtro,
+  ficha de alumno, bookmarks y contacto. **Hecho:** `public/js/views-empresa.js`
+  (escaparate por edición, búsqueda/filtro, guardados/bookmarks, empresas socias,
+  equipo) + contacto por revelación de email.
+- [x] **T34 · UI de administración:** ediciones, alta de alumnos y empresas,
+  marcado de socia, estados. **Hecho:** `public/js/views-admin.js`.
 
 > Orden sugerido: T21/T22 (habilitadores) → T23 → T24/T25/T26/T27 → T28/T29. El
 > frontend (T30→T34) avanza en paralelo según haya endpoints; T30 primero.
+
+## Backlog de tareas (Fase 3 — Automatizaciones)
+
+> Detallada el 2026-12-07. El actor es **el Sistema** (job programado), no un
+> humano. Modela el ciclo de vida de la ficha del alumno con `Reminder_state`
+> (ya en `seed.sql`: `student_id, invited_at, recordatorios_enviados, filled_at,
+> estado ∈ {pendiente, completado, inactivo}`). TDD + tests bloqueados.
+>
+> **Decisiones de arquitectura:**
+> (1) **Disparador = endpoint protegido** `POST /api/cron/recordatorios` con un
+> secreto `CRON_SECRET` (cabecera `Authorization: Bearer` o `X-Cron-Secret`),
+> invocable por **Vercel Cron**; `pg_cron` queda documentado como alternativa. El
+> endpoint solo invoca el "tick"; toda la lógica vive en el modelo y es lo testeable.
+> (2) **Idempotencia y determinismo:** el tick recibe `ahora` por parámetro (no
+> `Date.now()` dentro) para poder testear cada hito; nunca reenvía el mismo hito
+> (se guía por `recordatorios_enviados`/marcas) → se puede ejecutar N veces al día
+> sin duplicar correos. (3) **Auditoría** en cada mutación de negocio (inactivación,
+> avance del ciclo); los envíos de email no se auditan como secretos.
+
+### Habilitadores de email
+- [x] **T35 · Plantillas y métodos de email del ciclo:** extiende `EnviadorEmail`
+  con `enviarInvitacion`, `enviarRecordatorio(destino, token?, nºhito)` y
+  `enviarRecordatorioAnual`, con sus plantillas de marca en `email-resend.ts`
+  (reutiliza `plantilla()`). Dobles de test actualizados. Opcionales (`?.`) para no
+  romper dobles existentes. **Hecho:** métodos opcionales en `email.ts`
+  (+`enviadorNoop`), 3 plantillas de marca en `email-resend.ts` (la invitación
+  incrusta el token de verificación; el recordatorio distingue el último aviso).
+  Tests en `tests/controller/email-ciclo.test.ts` (puros, `fetch` mockeado).
+
+### Ciclo de vida
+- [x] **T36 · Invitación al finalizar + arranque del ciclo:** al dar de alta un
+  alumno (alta = finalizado), crear `Reminder_state` con `invited_at=ahora`,
+  `estado='pendiente'`, y enviar el **email de invitación** a rellenar la ficha
+  (distinto de la verificación). Al rellenar la ficha por primera vez (`filled_at`
+  pasa de null a valor en `actualizarFicha`), reflejarlo en `Reminder_state`
+  (`filled_at`, `estado='completado'`) → el ciclo se detiene. Audita. Tests.
+  **Hecho:** `actualizarFicha` sella `filled_at` (`coalesce`) y llama a
+  `reflejarFichaCompletada` (idempotente, audita); `crearReminderState` (audita
+  INSERT). **Decisión:** el `Reminder_state` se crea en el **controlador**
+  `POST /api/alumnos`, no dentro de `crearAlumno` (evita romper el test bloqueado
+  `olvido.test.ts`, que inserta la fila a mano); la pérdida de atomicidad se cubre
+  con la auto-reparación de T37. Tests en `ciclo-ficha.test.ts` e
+  `invitacion-alta.test.ts`.
+- [x] **T37 · Motor de recordatorios (tick):** `procesarRecordatorios(sql, ahora,
+  enviador)` (modelo, determinista respecto a `ahora`): para cada alumno `pendiente`
+  sin `filled_at`, según los días desde `invited_at` → recordatorio a los **14, 21 y
+  25** (avance con **UPDATE condicional** `recordatorios_enviados < hito ... returning`
+  → envía solo si afectó fila, sin duplicar bajo concurrencia) y a los **≥30** marcar
+  el alumno **inactivo** (`for update`) + `Reminder_state.estado='inactivo'`. Audita.
+  Devuelve `{recordados, inactivados}`. **Auto-reparación:** al inicio,
+  `repararReminderStatesFaltantes` crea la fila que falte a cualquier `Student`
+  (`invited_at=created_at`; `completado` si ya tenía `filled_at`), con reintento ante
+  FK `23503` (carrera con el derecho al olvido) — cubre el primer despliegue y el gap
+  de atomicidad de T36. Tests en `recordatorios.test.ts` (hitos/no-duplicación) y
+  `reparar-reminder.test.ts`.
+- [x] **T38 · Recordatorio anual:** a alumnos **activos + completados**, un email
+  anual de revisión de datos. Columna idempotente `last_annual_at` en
+  `Reminder_state` (`add column if not exists`). `procesarRecordatoriosAnuales` envía
+  cuando ha pasado ≥365 días desde `coalesce(last_annual_at, filled_at)`, con UPDATE
+  condicional (sin duplicar). **Hecho.** Tests en `recordatorio-anual.test.ts`.
+
+### Disparador
+- [x] **T39 · Endpoint de cron protegido:** `POST|GET /api/cron/recordatorios` que
+  valida `CRON_SECRET` (`Authorization: Bearer`/`X-Cron-Secret`; 401 si falta/
+  incorrecto con comparación en **tiempo constante**; sin secreto configurado → 503),
+  ejecuta el tick + el anual (`ahora=new Date()`) y responde el resumen. **Hecho.**
+  Documentado en `.env.example` (`CRON_SECRET`), `vercel.json` (cron diario 06:00 UTC)
+  y `DEPLOY.md` (§6: endpoint, Vercel Cron, migración `last_annual_at`, `pg_cron`).
+  Tests en `cron.test.ts` (503/401 puros + 200 con BD).
+
+> Orden sugerido: T35 → T36 → T37 → T38 → T39. **Fase 3 COMPLETA (2026-12-07).**
+> **Fase 4** (chatbot con guardarraíles, auto-miniaturas): **APLAZADA** por decisión
+> del responsable (2026-12-07). No se implementa de momento; sin detallar en tareas.
 
 ## Decisiones de cierre de Fase 1 (revisión 2026-11-26)
 

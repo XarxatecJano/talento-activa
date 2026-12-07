@@ -1,5 +1,5 @@
 import type { Sql, ISql } from 'postgres';
-import { hashPassword } from './password.js';
+import { hashPassword, verifyPassword, validarLongitudPassword } from './password.js';
 import { registrarAuditoria } from './audit.js';
 import { DatosInvalidosError, EmailYaRegistradoError } from './errors.js';
 
@@ -19,6 +19,8 @@ export interface UsuarioPublico {
   email: string;
   rol: Rol;
   email_verified: boolean;
+  /** true mientras el usuario deba cambiar su contraseña inicial (1er acceso). */
+  must_change_password: boolean;
   created_at: Date;
 }
 
@@ -56,7 +58,7 @@ export async function estaEmailVerificado(sql: Sql, userId: string): Promise<boo
 /** Obtiene la proyección pública (sin hash) de un usuario por id. */
 export async function obtenerUsuarioPublico(sql: Sql, id: string): Promise<UsuarioPublico | null> {
   const filas = await sql<UsuarioPublico[]>`
-    select id, email, rol, email_verified, created_at from "User" where id = ${id}
+    select id, email, rol, email_verified, must_change_password, created_at from "User" where id = ${id}
   `;
   return filas[0] ?? null;
 }
@@ -112,10 +114,13 @@ export async function insertarUsuario(
   const email = normalizarEmail(datos.email);
   const passwordHash = await hashPassword(datos.password);
 
+  // Nace con must_change_password=true: toda cuenta se crea por invitación con una
+  // contraseña inicial que fija otra persona (admin/socio), así que el titular debe
+  // cambiarla en su primer acceso.
   const filas = await tx<UsuarioPublico[]>`
-    insert into "User" (email, password_hash, rol)
-    values (${email}, ${passwordHash}, ${datos.rol})
-    returning id, email, rol, email_verified, created_at
+    insert into "User" (email, password_hash, rol, must_change_password)
+    values (${email}, ${passwordHash}, ${datos.rol}, true)
+    returning id, email, rol, email_verified, must_change_password, created_at
   `;
   const creado = filas[0]!;
   await registrarAuditoria(tx, {
@@ -142,4 +147,46 @@ export async function crearUsuario(
     }
     throw err;
   }
+}
+
+export type ResultadoCambioPassword = 'ok' | 'credencial-invalida';
+
+/**
+ * Cambia la contraseña del propio usuario: verifica la contraseña `actual`, valida
+ * la longitud de la `nueva`, la hashea (Argon2id) y limpia `must_change_password`.
+ * Audita el cambio SIN registrar jamás el hash (invariante de seguridad).
+ *
+ * @returns `'ok'` si se cambió; `'credencial-invalida'` si el usuario no existe o
+ *          la contraseña actual no coincide (mismo resultado para no filtrar cuál).
+ * @throws {DatosInvalidosError} si la nueva contraseña está fuera de rango (12–256).
+ */
+export async function cambiarPassword(
+  sql: Sql,
+  userId: string,
+  actual: string,
+  nueva: string,
+): Promise<ResultadoCambioPassword> {
+  validarLongitudPassword(nueva); // falla rápido con datos no válidos (antes de tocar la BD)
+  return await sql.begin(async (tx) => {
+    const filas = await tx<{ password_hash: string }[]>`
+      select password_hash from "User" where id = ${userId} for update
+    `;
+    const fila = filas[0];
+    if (!fila || !(await verifyPassword(fila.password_hash, actual))) {
+      return 'credencial-invalida';
+    }
+    const nuevoHash = await hashPassword(nueva);
+    await tx`
+      update "User" set password_hash = ${nuevoHash}, must_change_password = false where id = ${userId}
+    `;
+    await registrarAuditoria(tx, {
+      idUsuario: userId,
+      tabla: 'User',
+      idRegistro: userId,
+      operacion: 'UPDATE',
+      // NUNCA el hash ni la contraseña en claro.
+      datosNuevos: { password_cambiada: true, must_change_password: false },
+    });
+    return 'ok';
+  });
 }

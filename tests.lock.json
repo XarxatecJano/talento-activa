@@ -160,6 +160,90 @@
     "tests/model/empleo-socia-primero.test.ts": {
       "sha256": "75aecc31089dc64c05cf0b5b60c5579660f2709fcd6e1af139f2f4bbf5efabf0",
       "lockedAt": "2026-12-01T09:33:22.994Z"
+    },
+    "tests/model/url-ficha.test.ts": {
+      "sha256": "9bedbfa82377d9b3a1cec38ab510c6546289d68ac25fa0bd3d57b8c8254744ec",
+      "lockedAt": "2026-12-02T05:09:15.216Z"
+    },
+    "tests/model/project-thumbnail.test.ts": {
+      "sha256": "f952af907c1b085a5ef47b7cfaf3fdc869c7e19af417e7d0ac128fb03d7f9ac6",
+      "lockedAt": "2026-12-02T05:09:15.216Z"
+    },
+    "tests/controller/ficha-url-xss.test.ts": {
+      "sha256": "eb5ec76dc8f309a438a14f7e05760e94f8455b7051c5f135770b71f95b61ee02",
+      "lockedAt": "2026-12-02T05:09:15.216Z"
+    },
+    "tests/scripts/seed-guard.test.ts": {
+      "sha256": "df075928891df37c1ed865be4017826c186d6c4b16968df4ade5690584792ce4",
+      "lockedAt": "2026-12-02T06:08:51.252Z"
+    },
+    "tests/scripts/hash-input.test.ts": {
+      "sha256": "21b0c39666e3d835c485186a2f76369d84600cd9837feb74a135def9962dc614",
+      "lockedAt": "2026-12-02T13:08:23.023Z"
+    },
+    "tests/scripts/hash-eco.test.ts": {
+      "sha256": "eca47091c887d268ed2446f4c4600446129e872e36b4b2fee7b4405eee41a05d",
+      "lockedAt": "2026-12-03T05:10:13.551Z"
+    },
+    "tests/scripts/seed-guard-url.test.ts": {
+      "sha256": "3dfe46976d8c15c536b81fa24b79ba1073c4b21491e834d7a798ab81489e7121",
+      "lockedAt": "2026-12-03T06:08:16.601Z"
+    },
+    "tests/controller/security-headers.test.ts": {
+      "sha256": "4e741d6d08f9f2ea45aea16307e2f3a335cb3a84ad474c942c0a3b31f17c3525",
+      "lockedAt": "2026-12-04T08:09:25.170Z"
+    },
+    "tests/controller/socios-equipo.test.ts": {
+      "sha256": "5cf298c44c420c9615be464bd89ea2df14a92a8f553b2cd591502084864a8112",
+      "lockedAt": "2026-12-07T11:33:37.602Z"
+    },
+    "tests/controller/verify-resend.test.ts": {
+      "sha256": "f4c2e60bfb2d5c428039cfcdc1596b0425065f520214cccfe8750912706a9f05",
+      "lockedAt": "2026-12-07T11:52:53.818Z"
+    },
+    "tests/controller/cambio-password.test.ts": {
+      "sha256": "d9336599291c5ad556114ef2cfc572543ae7a2ec8c47e87149595f63106d1c6e",
+      "lockedAt": "2026-12-07T12:01:19.695Z"
+    },
+    "tests/controller/reset-password.test.ts": {
+      "sha256": "845dc11d781653d0e17d4bd57aba5aded522d40ebaec7f2a539e584922cd56c6",
+      "lockedAt": "2026-12-07T12:08:08.327Z"
+    },
+    "tests/controller/storage.test.ts": {
+      "sha256": "177e066b717437d7dc0675745128333bae078c53b32debc2e2682634ad65c284",
+      "lockedAt": "2026-12-07T14:50:23.299Z"
+    },
+    "tests/controller/storage-upload.test.ts": {
+      "sha256": "7efdce5c74a4ba503892a2482c69509b98e81e84c99d3e38864cfc232e9bf1ee",
+      "lockedAt": "2026-12-07T14:50:23.300Z"
+    },
+    "tests/controller/email-ciclo.test.ts": {
+      "sha256": "f5d2ddd6e811a15e6b42ee8ca8bc952d9a29831ee78d2579c2371fc7ba2ae1eb",
+      "lockedAt": "2026-12-07T15:54:43.449Z"
+    },
+    "tests/model/ciclo-ficha.test.ts": {
+      "sha256": "0f6f2b379ad5d1648e11b7fa7b5d3c01396c39eb0afbf52bd03466f367c6f1ce",
+      "lockedAt": "2026-12-07T15:54:43.450Z"
+    },
+    "tests/controller/invitacion-alta.test.ts": {
+      "sha256": "e1242756fbd9b3fb3bac3bb8b9b75f632d5e95cfa786560fad3589b87cd57e78",
+      "lockedAt": "2026-12-07T15:54:43.451Z"
+    },
+    "tests/model/recordatorios.test.ts": {
+      "sha256": "721be8d4b4a752f26ad5c5a24436bcb2cfd525efbb2c4d7dfba001a4f6d469fb",
+      "lockedAt": "2026-12-07T15:54:43.451Z"
+    },
+    "tests/model/recordatorio-anual.test.ts": {
+      "sha256": "5284d8e6f9f124d932e8cc92984b6eeae1f9a091d920d0400c47ee2d03a87734",
+      "lockedAt": "2026-12-07T15:54:43.451Z"
+    },
+    "tests/model/reparar-reminder.test.ts": {
+      "sha256": "1fb8b34533cbbdb5b2f2bfbb816aa97812d4b24096811cf88c71531b4cc1d1da",
+      "lockedAt": "2026-12-07T15:54:43.451Z"
+    },
+    "tests/controller/cron.test.ts": {
+      "sha256": "212a4794ee23d3323d2141027b983330242838031269aeb99d046a9b9babed50",
+      "lockedAt": "2026-12-07T15:54:43.451Z"
     }
   }
 }

@@ -4,12 +4,13 @@ import { cargarEnv } from './env.js';
 import { createDb } from './model/db.js';
 import { crearApp } from './controller/app.js';
 import { crearEnviador } from './controller/email-resend.js';
+import { crearAlmacenamiento } from './controller/storage-supabase.js';
 
 // Carga el entorno: prod → .env; dev → .env + .env.local (prioridad).
 cargarEnv();
 
 const sql = createDb();
-const app = crearApp(sql, { enviador: crearEnviador() });
+const app = crearApp(sql, { enviador: crearEnviador(), almacenamiento: crearAlmacenamiento() });
 
 // Frontend (capa Vista): sirve los estáticos de `public/`. Se registra DESPUÉS
 // de las rutas `/api/*`, de modo que la API tiene prioridad; el resto de rutas

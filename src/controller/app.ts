@@ -1,9 +1,11 @@
 import { Hono } from 'hono';
+import type { Context } from 'hono';
 import type { Sql } from 'postgres';
 import { autenticar } from './auth.js';
 import { crearSesion, eliminarSesionPorToken } from '../model/session.js';
-import { obtenerUsuarioPublico, crearUsuario, esRol } from '../model/user.js';
-import { crearTokenVerificacion, verificarEmail } from '../model/email_verification.js';
+import { obtenerUsuarioPublico, crearUsuario, cambiarPassword, esRol } from '../model/user.js';
+import { crearTokenVerificacion, verificarEmail, prepararReenvioVerificacion } from '../model/email_verification.js';
+import { crearSolicitudReset, restablecerPassword } from '../model/password_reset.js';
 import { crearEdicion, listarEdiciones, obtenerEdicion, cerrarEdicion } from '../model/edition.js';
 import {
   crearAlumno,
@@ -18,7 +20,7 @@ import {
   registrarConsentimiento,
 } from '../model/student.js';
 import type { CambiosFicha, EstadoStudent } from '../model/student.js';
-import { crearEmpresa, listarEmpresas, obtenerEmpresa, marcarSocia } from '../model/company.js';
+import { crearEmpresa, listarEmpresas, obtenerEmpresa, marcarSocia, invitarSocio, listarSociosDeEmpresa } from '../model/company.js';
 import {
   listarEscaparate,
   obtenerEdicionEscaparate,
@@ -57,6 +59,7 @@ import {
 import { DatosInvalidosError, EmailYaRegistradoError, RecursoDuplicadoError } from '../model/errors.js';
 import { construirCookieSesion, construirCookieBorrado, leerTokenCookie } from './cookie.js';
 import { requiereAuth, requiereRol, requiereEmailVerificado, type AppEnv } from './middleware.js';
+import { cabecerasSeguridad } from './security-headers.js';
 import { esUuid, uuidParam } from './validacion.js';
 
 /**
@@ -157,11 +160,61 @@ function parsearCambiosProyecto(body: unknown): CambiosProyecto | null {
   }
   return Object.keys(cambios).length > 0 ? cambios : null;
 }
+import { bodyLimit } from 'hono/body-limit';
+import { timingSafeEqual } from 'node:crypto';
+import { crearReminderState, procesarRecordatorios, procesarRecordatoriosAnuales } from '../model/recordatorios.js';
 import { enviadorNoop, type EnviadorEmail } from './email.js';
+import {
+  validarArchivo,
+  pathBorrableSeguro,
+  crearAlmacenamientoMemoria,
+  type Almacenamiento,
+  type ArchivoSubir,
+  type TipoArchivo,
+} from './storage.js';
+
+/**
+ * Tope de cuerpo para las subidas (multipart): el mayor límite por tipo (CV,
+ * 10 MB) más margen para el boundary multipart (~1 MB). Corta la petición ANTES
+ * de bufferizar el cuerpo (DoS de memoria); `validarArchivo` aplica después el
+ * límite exacto por tipo. 413 si se supera.
+ */
+const LIMITE_CUERPO_SUBIDA = 11 * 1024 * 1024;
+const limiteSubida = bodyLimit({
+  maxSize: LIMITE_CUERPO_SUBIDA,
+  onError: (c) => c.json({ error: 'Archivo demasiado grande' }, 413),
+});
 
 export interface OpcionesApp {
   /** Enviador de email transaccional. Por defecto, un no-op. */
   enviador?: EnviadorEmail;
+  /** Almacenamiento de archivos (foto/CV/miniatura). Por defecto, en memoria. */
+  almacenamiento?: Almacenamiento;
+}
+
+/**
+ * Lee el campo `archivo` de un cuerpo multipart y lo normaliza a `ArchivoSubir`.
+ * Devuelve `null` si no hay un fichero válido (el controlador responde 400).
+ */
+async function leerArchivoSubido(c: {
+  req: { parseBody: () => Promise<Record<string, unknown>> };
+}): Promise<ArchivoSubir | null> {
+  const body = await c.req.parseBody().catch(() => null);
+  const f = body?.['archivo'];
+  if (!(f instanceof File)) return null;
+  const datos = new Uint8Array(await f.arrayBuffer());
+  return { nombre: f.name, contentType: f.type, datos };
+}
+
+/**
+ * Compara dos secretos en tiempo constante (evita oráculos de temporización al
+ * validar `CRON_SECRET`). Longitudes distintas → false sin filtrar la diferencia.
+ */
+function comparacionSegura(a: string, b: string): boolean {
+  const ba = Buffer.from(a);
+  const bb = Buffer.from(b);
+  if (ba.length !== bb.length) return false;
+  return timingSafeEqual(ba, bb);
 }
 
 /**
@@ -170,10 +223,40 @@ export interface OpcionesApp {
  */
 export function crearApp(sql: Sql, opciones: OpcionesApp = {}): Hono<AppEnv> {
   const enviador = opciones.enviador ?? enviadorNoop;
+  const almacenamiento = opciones.almacenamiento ?? crearAlmacenamientoMemoria();
   const app = new Hono<AppEnv>();
+
+  // Cabeceras de seguridad (defensa en profundidad) en TODAS las respuestas.
+  // Resuelve la OBSERVACIÓN 7 (revisión 2026-12-01). En Vercel, los estáticos de
+  // `public/` se sirven desde la CDN sin pasar por aquí: ver `vercel.json`.
+  app.use('*', cabecerasSeguridad());
 
   // GET /api/health — señal de vida (sin autenticación).
   app.get('/api/health', (c) => c.json({ status: 'ok' }));
+
+  // /api/cron/recordatorios — disparador del ciclo de recordatorios (Fase 3).
+  // NO lleva sesión de usuario: lo protege el secreto `CRON_SECRET`. Si el secreto
+  // no está configurado → 503 (no ejecutable); si falta o no coincide → 401. Ejecuta
+  // el tick + el recordatorio anual con `ahora = new Date()` (raíz de composición) y
+  // responde el resumen. La lógica vive en el modelo. Se registra en GET y POST:
+  // Vercel Cron invoca con GET añadiendo `Authorization: Bearer $CRON_SECRET`
+  // automáticamente; POST queda para invocación manual / otros schedulers.
+  const manejarCron = async (c: Context<AppEnv>) => {
+    const secreto = process.env.CRON_SECRET?.trim();
+    if (!secreto) return c.json({ error: 'Cron no configurado' }, 503);
+
+    const bearer = c.req.header('Authorization')?.replace(/^Bearer\s+/i, '');
+    const presentado = bearer ?? c.req.header('X-Cron-Secret');
+    if (!presentado || !comparacionSegura(presentado, secreto)) {
+      return c.json({ error: 'No autorizado' }, 401);
+    }
+
+    const ahora = new Date();
+    const tick = await procesarRecordatorios(sql, ahora, enviador);
+    const anual = await procesarRecordatoriosAnuales(sql, ahora, enviador);
+    return c.json({ ...tick, anuales: anual.anuales }, 200);
+  };
+  app.on(['GET', 'POST'], '/api/cron/recordatorios', manejarCron);
 
   // POST /api/auth/login — crea una sesión nueva (invalidando la previa de la
   // cookie) si las credenciales son válidas. Anti-enumeración en `autenticar`.
@@ -248,6 +331,62 @@ export function crearApp(sql: Sql, opciones: OpcionesApp = {}): Hono<AppEnv> {
     return c.json({ ok: true }, 200);
   });
 
+  // POST /api/auth/verify/resend — solicita un nuevo enlace de verificación.
+  // Público (el usuario puede haber perdido o dejado caducar el anterior). Responde
+  // SIEMPRE genérico (anti-enumeración): no revela si el email existe ni si ya está
+  // verificado. Si procede, invalida el token anterior y envía uno nuevo.
+  app.post('/api/auth/verify/resend', async (c) => {
+    const body = (await c.req.json().catch(() => null)) as { email?: unknown } | null;
+    if (!body || typeof body.email !== 'string') {
+      return c.json({ error: 'Datos no válidos' }, 400);
+    }
+    const pendiente = await prepararReenvioVerificacion(sql, body.email);
+    if (pendiente) {
+      try {
+        await enviador.enviarVerificacion(body.email, pendiente.token);
+      } catch {
+        /* el fallo de envío no cambia la respuesta genérica */
+      }
+    }
+    return c.json({ ok: true }, 200);
+  });
+
+  // POST /api/auth/password/forgot — solicita recuperación de contraseña. Público.
+  // Responde SIEMPRE genérico (anti-enumeración): no revela si el email existe. Si
+  // la cuenta existe, invalida enlaces previos y envía uno nuevo (válido 2 h).
+  app.post('/api/auth/password/forgot', async (c) => {
+    const body = (await c.req.json().catch(() => null)) as { email?: unknown } | null;
+    if (!body || typeof body.email !== 'string') {
+      return c.json({ error: 'Datos no válidos' }, 400);
+    }
+    const solicitud = await crearSolicitudReset(sql, body.email);
+    if (solicitud) {
+      try {
+        await enviador.enviarReseteo?.(body.email, solicitud.token);
+      } catch {
+        /* el fallo de envío no cambia la respuesta genérica */
+      }
+    }
+    return c.json({ ok: true }, 200);
+  });
+
+  // POST /api/auth/password/reset — consume el token y fija la nueva contraseña.
+  // Público (el usuario llega desde el enlace del email). De un solo uso.
+  app.post('/api/auth/password/reset', async (c) => {
+    const body = (await c.req.json().catch(() => null)) as { token?: unknown; password?: unknown } | null;
+    if (!body || typeof body.token !== 'string' || typeof body.password !== 'string') {
+      return c.json({ error: 'Datos no válidos' }, 400);
+    }
+    try {
+      const r = await restablecerPassword(sql, body.token, body.password);
+      if (r === 'token-invalido') return c.json({ error: 'Enlace no válido o caducado' }, 400);
+      return c.json({ ok: true }, 200);
+    } catch (err) {
+      if (err instanceof DatosInvalidosError) return c.json({ error: err.message }, 400);
+      throw err;
+    }
+  });
+
   // POST /api/auth/logout — borra la sesión y limpia la cookie. Idempotente.
   app.post('/api/auth/logout', async (c) => {
     const token = leerTokenCookie(c.req.header('Cookie'));
@@ -263,6 +402,25 @@ export function crearApp(sql: Sql, opciones: OpcionesApp = {}): Hono<AppEnv> {
     const usuario = await obtenerUsuarioPublico(sql, actor.id);
     if (!usuario) return c.json({ error: 'No autenticado' }, 401);
     return c.json(usuario, 200);
+  });
+
+  // POST /api/auth/password — el propio usuario cambia su contraseña. Pide la
+  // actual + la nueva. No exige email verificado: es la vía para desbloquear el
+  // cambio OBLIGATORIO del primer acceso. Limpia `must_change_password`.
+  app.post('/api/auth/password', requiereAuth(sql), async (c) => {
+    const actor = c.get('actor');
+    const body = (await c.req.json().catch(() => null)) as { actual?: unknown; nueva?: unknown } | null;
+    if (!body || typeof body.actual !== 'string' || typeof body.nueva !== 'string') {
+      return c.json({ error: 'Datos no válidos' }, 400);
+    }
+    try {
+      const r = await cambiarPassword(sql, actor.id, body.actual, body.nueva);
+      if (r === 'credencial-invalida') return c.json({ error: 'La contraseña actual no es correcta' }, 401);
+      return c.json({ ok: true }, 200);
+    } catch (err) {
+      if (err instanceof DatosInvalidosError) return c.json({ error: err.message }, 400);
+      throw err;
+    }
   });
 
   // --- Ediciones (administración, solo ADMIN) ---------------------------------
@@ -332,10 +490,16 @@ export function crearApp(sql: Sql, opciones: OpcionesApp = {}): Hono<AppEnv> {
         { email: body.email, password: body.password, nombre: body.nombre, edition_id: body.edition_id },
         actor.id,
       );
-      // Envía la verificación al alumno (best-effort).
+      // Arranca el ciclo de recordatorios de la ficha (Fase 3): invited_at = now().
+      // Idempotente (on conflict do nothing); audita el INSERT de Reminder_state.
+      await crearReminderState(sql, student.id, actor.id);
+      // Envía la verificación y la invitación a rellenar la ficha al alumno
+      // (best-effort). La invitación lleva el token de verificación para que un
+      // solo clic verifique y lleve a la ficha (ver `enviarInvitacion`).
       try {
         const { token } = await crearTokenVerificacion(sql, usuario.id);
         await enviador.enviarVerificacion(usuario.email, token);
+        await enviador.enviarInvitacion?.(usuario.email, token);
       } catch {
         /* el fallo de envío no invalida el alta */
       }
@@ -371,11 +535,72 @@ export function crearApp(sql: Sql, opciones: OpcionesApp = {}): Hono<AppEnv> {
       const actor = c.get('actor');
       const cambios = parsearCambiosFicha(await c.req.json().catch(() => null));
       if (!cambios) return c.json({ error: 'Datos no válidos' }, 400);
-      const ficha = await actualizarFicha(sql, actor.id, cambios, actor.id);
-      if (!ficha) return c.json({ error: 'Ficha no encontrada' }, 404);
-      return c.json(ficha);
+      try {
+        const ficha = await actualizarFicha(sql, actor.id, cambios, actor.id);
+        if (!ficha) return c.json({ error: 'Ficha no encontrada' }, 404);
+        return c.json(ficha);
+      } catch (err) {
+        if (err instanceof DatosInvalidosError) return c.json({ error: err.message }, 400);
+        throw err;
+      }
     },
   );
+
+  // Subida por proxy de archivos de la ficha (foto, CV): el backend recibe los
+  // bytes (multipart) y los reenvía al almacenamiento, persistiendo la URL en la
+  // ficha vía `actualizarFicha` (que audita). Al reemplazar, borra el anterior
+  // del almacenamiento best-effort (deriva el path de la URL guardada).
+  const registrarSubidaFicha = (
+    ruta: string,
+    tipo: Extract<TipoArchivo, 'foto' | 'cv'>,
+    campo: 'foto_url' | 'cv_url',
+  ) => {
+    app.post(
+      ruta,
+      requiereAuth(sql),
+      requiereRol('ALUMNO'),
+      requiereEmailVerificado(sql),
+      limiteSubida,
+      async (c) => {
+        const actor = c.get('actor');
+        const archivo = await leerArchivoSubido(c);
+        if (!archivo) return c.json({ error: 'Datos no válidos' }, 400);
+        try {
+          validarArchivo(tipo, archivo.contentType, archivo.datos.length);
+        } catch (err) {
+          if (err instanceof DatosInvalidosError) return c.json({ error: err.message }, 400);
+          throw err;
+        }
+        // La ficha debe existir antes de subir (evita archivos huérfanos).
+        const previa = await obtenerFichaPorUserId(sql, actor.id);
+        if (!previa) return c.json({ error: 'Ficha no encontrada' }, 404);
+
+        const { url, path } = await almacenamiento.subir(tipo, actor.id, archivo);
+        const ficha = await actualizarFicha(sql, actor.id, { [campo]: url }, actor.id);
+        if (!ficha) {
+          // Carrera: la ficha desapareció tras subir. Borra el objeto huérfano
+          // recién subido (seguro: está bajo el prefijo del actor).
+          await almacenamiento.borrar(path).catch(() => {});
+          return c.json({ error: 'Ficha no encontrada' }, 404);
+        }
+
+        // Borrado best-effort del anterior, SOLO si es un objeto propio del actor
+        // (cierra el IDOR de borrado cruzado): ver `pathBorrableSeguro`.
+        const pathPrevio = pathBorrableSeguro(previa[campo], actor.id, tipo);
+        if (pathPrevio) {
+          try {
+            await almacenamiento.borrar(pathPrevio);
+          } catch {
+            /* borrado best-effort: un fallo no invalida la subida nueva */
+          }
+        }
+        return c.json({ [campo]: ficha[campo] });
+      },
+    );
+  };
+
+  registrarSubidaFicha('/api/alumnos/me/foto', 'foto', 'foto_url');
+  registrarSubidaFicha('/api/alumnos/me/cv', 'cv', 'cv_url');
 
   // Consentimiento explícito del alumno para publicar sus datos (RGPD).
   app.post(
@@ -500,6 +725,56 @@ export function crearApp(sql: Sql, opciones: OpcionesApp = {}): Hono<AppEnv> {
       const borrado = await borrarProyecto(sql, actor.id, c.req.param('id'), actor.id);
       if (!borrado) return c.json({ error: 'No encontrado' }, 404);
       return c.body(null, 204);
+    },
+  );
+
+  // Subida por proxy de la miniatura de un proyecto propio. 404 si el proyecto no
+  // es del alumno (o no existe). Persiste `thumbnail_url` vía `actualizarProyecto`
+  // (que audita) y borra la miniatura anterior best-effort.
+  app.post(
+    '/api/alumnos/me/proyectos/:id/miniatura',
+    requiereAuth(sql),
+    requiereRol('ALUMNO'),
+    requiereEmailVerificado(sql),
+    uuidParam(),
+    limiteSubida,
+    async (c) => {
+      const actor = c.get('actor');
+      const projectId = c.req.param('id');
+      const archivo = await leerArchivoSubido(c);
+      if (!archivo) return c.json({ error: 'Datos no válidos' }, 400);
+      try {
+        validarArchivo('miniatura', archivo.contentType, archivo.datos.length);
+      } catch (err) {
+        if (err instanceof DatosInvalidosError) return c.json({ error: err.message }, 400);
+        throw err;
+      }
+      // El proyecto debe ser del alumno antes de subir (evita archivos huérfanos).
+      const previas = await sql<{ thumbnail_url: string | null }[]>`
+        select p.thumbnail_url from "Project" p
+        where p.id = ${projectId} and p.student_id = (select id from "Student" where user_id = ${actor.id})
+      `;
+      const previa = previas[0];
+      if (!previa) return c.json({ error: 'No encontrado' }, 404);
+
+      const { url, path } = await almacenamiento.subir('miniatura', actor.id, archivo);
+      const proyecto = await actualizarProyecto(sql, actor.id, projectId, { thumbnail_url: url }, actor.id);
+      if (!proyecto) {
+        // Carrera: el proyecto desapareció tras subir. Borra el objeto huérfano.
+        await almacenamiento.borrar(path).catch(() => {});
+        return c.json({ error: 'No encontrado' }, 404);
+      }
+
+      // Borrado best-effort del anterior, SOLO si es un objeto propio del actor.
+      const pathPrevio = pathBorrableSeguro(previa.thumbnail_url, actor.id, 'miniatura');
+      if (pathPrevio) {
+        try {
+          await almacenamiento.borrar(pathPrevio);
+        } catch {
+          /* borrado best-effort */
+        }
+      }
+      return c.json({ thumbnail_url: proyecto.thumbnail_url });
     },
   );
 
@@ -729,6 +1004,54 @@ export function crearApp(sql: Sql, opciones: OpcionesApp = {}): Hono<AppEnv> {
       throw err;
     }
   });
+
+  // --- Equipo de la empresa (un SOCIO amplía el equipo de SU empresa) ---------
+  // Un SOCIO verificado puede listar e invitar usuarios SOCIO adicionales a su
+  // propia empresa. La empresa se deriva SIEMPRE de la sesión, nunca del cliente,
+  // de modo que un socio no puede tocar el equipo de otra empresa. El invitado
+  // nace sin verificar y recibe su email de verificación (igual que el alta
+  // conjunta de empresa que hace el admin).
+  app.get(
+    '/api/empresas/mi/usuarios',
+    requiereAuth(sql),
+    requiereRol('SOCIO'),
+    requiereEmailVerificado(sql),
+    async (c) => {
+      const companyId = await obtenerEmpresaDeUsuario(sql, c.get('actor').id);
+      if (!companyId) return c.json({ error: 'Empresa no asociada' }, 409);
+      return c.json(await listarSociosDeEmpresa(sql, companyId));
+    },
+  );
+
+  app.post(
+    '/api/empresas/mi/usuarios',
+    requiereAuth(sql),
+    requiereRol('SOCIO'),
+    requiereEmailVerificado(sql),
+    async (c) => {
+      const actor = c.get('actor');
+      const companyId = await obtenerEmpresaDeUsuario(sql, actor.id);
+      if (!companyId) return c.json({ error: 'Empresa no asociada' }, 409);
+      const body = (await c.req.json().catch(() => null)) as { email?: unknown; password?: unknown } | null;
+      if (!body || typeof body.email !== 'string' || typeof body.password !== 'string') {
+        return c.json({ error: 'Datos no válidos' }, 400);
+      }
+      try {
+        const usuario = await invitarSocio(sql, { companyId, email: body.email, password: body.password }, actor.id);
+        try {
+          const { token } = await crearTokenVerificacion(sql, usuario.id);
+          await enviador.enviarVerificacion(usuario.email, token);
+        } catch {
+          /* el fallo de envío no invalida el alta */
+        }
+        return c.json({ usuario }, 201);
+      } catch (err) {
+        if (err instanceof EmailYaRegistradoError) return c.json({ error: err.message }, 409);
+        if (err instanceof DatosInvalidosError) return c.json({ error: err.message }, 400);
+        throw err;
+      }
+    },
+  );
 
   app.get('/api/empresas', requiereAuth(sql), requiereRol('ADMIN'), async (c) => {
     return c.json(await listarEmpresas(sql));

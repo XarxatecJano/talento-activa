@@ -2,6 +2,7 @@
 // Uso: npm run seed-demo         (opera sobre .env.local, nunca producción)
 // Es repetible: borra primero los datos de demo anteriores (marcados) y recrea.
 import { cargarEnv } from '../src/env.js';
+import { guardaSeedProduccion, SeedEnProduccionError } from '../src/seed-guard.js';
 import { createDb } from '../src/model/db.js';
 import { crearUsuario } from '../src/model/user.js';
 import { crearTokenVerificacion, verificarEmail } from '../src/model/email_verification.js';
@@ -17,7 +18,16 @@ import { EmailYaRegistradoError } from '../src/model/errors.js';
 
 if (process.env.NODE_ENV === 'production') { console.error('✗ seed-demo NO se ejecuta en producción.'); process.exit(1); }
 cargarEnv();
-const host = (process.env.DATABASE_URL || '').match(/@([^:]+)/)?.[1] || '?';
+// Guarda por host (MENOR 4): aborta si DATABASE_URL apunta a un host de producción
+// (Supabase gestionado) salvo que se pase --force, aunque NODE_ENV no sea 'production'.
+const force = process.argv.includes('--force');
+let host: string;
+try {
+  host = guardaSeedProduccion(process.env.DATABASE_URL, { force });
+} catch (e) {
+  if (e instanceof SeedEnProduccionError) { console.error(`✗ ${e.message}`); process.exit(1); }
+  throw e;
+}
 const sql = createDb();
 const PASS = 'Password1234';
 
@@ -119,6 +129,10 @@ try {
   await crearAlumnoDemo({ nombre: 'Carla Ruiz (sin consentir)', email: 'carla@demo.activa', edition_id: primavera.id, activo: true, consiente: false, ficha: { bio: 'No ha dado consentimiento aún.' } });
   // Inactivo → oculto en todo el escaparate.
   await crearAlumnoDemo({ nombre: 'David Pons (inactivo)', email: 'david@demo.activa', edition_id: otono.id, activo: false, consiente: true, ficha: { bio: 'Perfil inactivo.' } });
+
+  // Las cuentas nacen con must_change_password=true (cambio obligatorio en el 1er
+  // acceso). Para la demo lo desactivamos: los accesos de abajo entran directos.
+  await sql`update "User" set must_change_password = false where email like '%@demo.activa' or email = 'admin@activa.dev'`;
 
   console.log('\n✓ DEMO sembrada. Accesos (contraseña: ' + PASS + '):');
   console.log('  ADMIN   admin@activa.dev');

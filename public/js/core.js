@@ -22,6 +22,24 @@ export async function api(path, { method = 'GET', body } = {}) {
   return data;
 }
 
+// Sube un fichero (foto/CV/miniatura) por multipart al endpoint de subida (T21).
+// El backend lee el campo `archivo`; la sesión va en la cookie HttpOnly. No se
+// fija `Content-Type`: el navegador lo pone con el boundary del multipart.
+export async function apiUpload(path, file) {
+  const fd = new FormData();
+  fd.append('archivo', file);
+  const res = await fetch(`/api${path}`, { method: 'POST', credentials: 'same-origin', body: fd });
+  let data = null;
+  if (res.status !== 204) data = await res.json().catch(() => null);
+  if (!res.ok) {
+    const err = new Error((data && data.error) || `Error ${res.status}`);
+    err.status = res.status;
+    err.data = data;
+    throw err;
+  }
+  return data;
+}
+
 /* --------------------------- Estado de sesión ---------------------------- */
 export const store = { me: null };
 

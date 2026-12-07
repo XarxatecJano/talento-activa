@@ -2,6 +2,8 @@ import type { Sql, ISql } from 'postgres';
 import { insertarUsuario } from './user.js';
 import type { UsuarioPublico } from './user.js';
 import { registrarAuditoria } from './audit.js';
+import { reflejarFichaCompletada } from './recordatorios.js';
+import { validarUrlOpcional } from './project.js';
 import { DatosInvalidosError, EmailYaRegistradoError } from './errors.js';
 
 const UNIQUE_VIOLATION = '23505';
@@ -66,6 +68,29 @@ export interface CambiosFicha {
   privacy?: Record<string, unknown>;
 }
 
+/**
+ * Campos de la ficha que son URLs y deben validarse como http(s) antes de
+ * persistirse. Cierra el XSS almacenado señalado en la revisión 2026-12-01
+ * (ALTO 1): un `javascript:`/`data:` guardado aquí se pintaría como `href`/`src`
+ * en la UI de empresa y se ejecutaría en la sesión del SOCIO.
+ */
+export const CAMPOS_URL_FICHA = ['foto_url', 'cv_url', 'linkedin', 'github'] as const;
+export type CampoUrlFicha = (typeof CAMPOS_URL_FICHA)[number];
+
+/**
+ * Valida las URLs de la ficha presentes en `cambios` (solo los campos enviados).
+ * Un campo URL ausente o `null` pasa (null borra el campo); cualquier otro valor
+ * debe ser una URL http(s) bien formada (ver `validarUrlOpcional`). Función pura.
+ * @throws {DatosInvalidosError} si algún campo URL no es http(s).
+ */
+export function validarUrlsFicha(cambios: CambiosFicha): void {
+  for (const campo of CAMPOS_URL_FICHA) {
+    if (Object.prototype.hasOwnProperty.call(cambios, campo)) {
+      validarUrlOpcional(cambios[campo]);
+    }
+  }
+}
+
 const PROY_FICHA = (sql: ISql) => sql`
   id, user_id, edition_id, current_company_id, nombre, foto_url, bio, ubicacion,
   disponibilidad_traslado, modalidad, estado_laboral, cv_url, linkedin, github,
@@ -94,6 +119,7 @@ export async function actualizarFicha(
   cambios: CambiosFicha,
   idActor: string | null,
 ): Promise<FichaStudent | null> {
+  validarUrlsFicha(cambios);
   const resultado = await sql.begin(async (tx) => {
     const previas = await tx<FichaStudent[]>`
       select ${PROY_FICHA(tx)} from "Student" where user_id = ${userId} for update
@@ -120,7 +146,10 @@ export async function actualizarFicha(
         cv_url = ${elegir('cv_url')},
         linkedin = ${elegir('linkedin')},
         github = ${elegir('github')},
-        privacy = ${tx.json(privacy as Parameters<typeof tx.json>[0])}
+        privacy = ${tx.json(privacy as Parameters<typeof tx.json>[0])},
+        -- Primera vez que el alumno rellena su ficha: sella filled_at (parada del
+        -- ciclo de recordatorios, Fase 3). coalesce => solo se sella una vez.
+        filled_at = coalesce(filled_at, now())
       where user_id = ${userId}
     `;
 
@@ -140,6 +169,12 @@ export async function actualizarFicha(
       datosAnteriores,
       datosNuevos,
     });
+
+    // Primera vez que se rellena la ficha: refleja el completado en el ciclo de
+    // recordatorios (idempotente; se audita como mutación de Reminder_state).
+    if (previa.filled_at === null) {
+      await reflejarFichaCompletada(tx, previa.id, idActor);
+    }
 
     const filas = await tx<FichaStudent[]>`
       select ${PROY_FICHA(tx)} from "Student" where user_id = ${userId}

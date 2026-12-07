@@ -1,9 +1,9 @@
 import { api, el, clear, avatar, store, cargarSesion, toastOk } from './core.js';
-import { vistaLogin, vistaVerificar } from './views-auth.js';
+import { vistaLogin, vistaVerificar, vistaOlvido, vistaReset, vistaCambioObligatorio, abrirCambioPassword } from './views-auth.js';
 import { vistaAdmin } from './views-admin.js';
 import { vistaAlumno } from './views-alumno.js';
 import {
-  vistaEscaparate, vistaBuscar, vistaBookmarks, vistaEmpresasSocias, abrirAlumno,
+  vistaEscaparate, vistaBuscar, vistaBookmarks, vistaEmpresasSocias, vistaEquipo, abrirAlumno,
 } from './views-empresa.js';
 
 const appRoot = document.getElementById('app');
@@ -11,12 +11,12 @@ const appRoot = document.getElementById('app');
 const NAV = {
   ADMIN: [['#/admin', 'Administración']],
   ALUMNO: [['#/perfil', 'Mi perfil']],
-  SOCIO: [['#/escaparate', 'Escaparate'], ['#/buscar', 'Buscar'], ['#/guardados', 'Guardados'], ['#/socias', 'Empresas socias']],
+  SOCIO: [['#/escaparate', 'Escaparate'], ['#/buscar', 'Buscar'], ['#/guardados', 'Guardados'], ['#/socias', 'Empresas socias'], ['#/equipo', 'Equipo']],
 };
 const HOME = { ADMIN: '#/admin', ALUMNO: '#/perfil', SOCIO: '#/escaparate' };
 
 function logo() {
-  return el('span.logo', { html: '<svg viewBox="0 0 24 24" fill="none"><circle cx="5" cy="6" r="2.4" fill="white"/><circle cx="19" cy="7" r="2.4" fill="white"/><circle cx="12" cy="18" r="2.4" fill="white"/><path d="M6.8 7 10.5 16M17.4 8.4 13 16M7 6.6h10" stroke="white" stroke-width="1.4"/></svg>' });
+  return el('img.brandmark.inv', { src: '/assets/logo-xarxatec.png', alt: 'Xarxatec Activa' });
 }
 
 function shell(contenido, ruta) {
@@ -32,10 +32,11 @@ function shell(contenido, ruta) {
 
   appRoot.append(
     el('header.topbar', {}, [
-      el('a.brand', { href: HOME[me.rol] }, [logo(), el('span', {}, [el('b', { text: 'Xarxatec' }), el('span', { text: 'Activa' })])]),
+      el('a.brand', { href: HOME[me.rol], 'aria-label': 'Xarxatec Activa' }, [logo()]),
       nav,
       el('div.right', {}, [
         el('div.who', {}, [el('div', { style: 'text-align:right' }, [el('div', { style: 'font-weight:600;font-size:.88rem', text: me.email }), el('div.role', { text: roleLabel })]), avatar(me.email)]),
+        el('button.btn.sm.ghost', { style: 'color:#fff;border-color:rgba(255,255,255,.25)', onclick: abrirCambioPassword, title: 'Cambiar contraseña' }, 'Contraseña'),
         el('button.btn.sm.ghost', { style: 'color:#fff;border-color:rgba(255,255,255,.25)', onclick: logout }, 'Salir'),
       ]),
     ]),
@@ -57,11 +58,21 @@ async function render() {
   const hash = location.hash || '';
   const params = new URLSearchParams(location.search);
   const verifyToken = params.get('verify');
+  const resetToken = params.get('reset');
 
   // Rutas públicas
   if (!store.me) {
+    const alLogin = () => { history.replaceState({}, '', location.pathname); location.hash = '#/login'; render(); };
     if (hash.startsWith('#/verificar') || verifyToken) {
-      clear(appRoot); appRoot.append(vistaVerificar(verifyToken, () => { history.replaceState({}, '', location.pathname); location.hash = '#/login'; render(); }));
+      clear(appRoot); appRoot.append(vistaVerificar(verifyToken, alLogin));
+      return;
+    }
+    if (hash.startsWith('#/reset') || resetToken) {
+      clear(appRoot); appRoot.append(vistaReset(resetToken, alLogin));
+      return;
+    }
+    if (hash.startsWith('#/olvido')) {
+      clear(appRoot); appRoot.append(vistaOlvido());
       return;
     }
     clear(appRoot); appRoot.append(vistaLogin(() => { location.hash = HOME[store.me.rol]; render(); }));
@@ -69,6 +80,15 @@ async function render() {
   }
 
   const me = store.me;
+
+  // Cambio de contraseña OBLIGATORIO en el primer acceso: bloquea toda la app
+  // (ningún shell ni ruta) hasta que el usuario establezca su contraseña.
+  if (me.must_change_password) {
+    clear(appRoot);
+    appRoot.append(vistaCambioObligatorio(() => { location.hash = HOME[store.me.rol]; render(); }, logout));
+    return;
+  }
+
   const ruta = hash || HOME[me.rol];
   const page = el('div');
 
@@ -82,6 +102,7 @@ async function render() {
       '#/buscar': () => vistaBuscar(page, { onOpen }),
       '#/guardados': () => vistaBookmarks(page, { onOpen }),
       '#/socias': () => vistaEmpresasSocias(page, { onOpen }),
+      '#/equipo': () => vistaEquipo(page),
     };
     const activa = map[ruta] ? ruta : '#/escaparate';
     shell(page, activa);
