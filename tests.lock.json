@@ -200,6 +200,10 @@
     "tests/controller/verify-resend.test.ts": {
       "sha256": "f4c2e60bfb2d5c428039cfcdc1596b0425065f520214cccfe8750912706a9f05",
       "lockedAt": "2026-12-07T11:52:53.818Z"
+    },
+    "tests/controller/cambio-password.test.ts": {
+      "sha256": "d9336599291c5ad556114ef2cfc572543ae7a2ec8c47e87149595f63106d1c6e",
+      "lockedAt": "2026-12-07T12:01:19.695Z"
     }
   }
 }

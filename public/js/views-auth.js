@@ -1,4 +1,4 @@
-import { api, el, campo, toastErr, toastOk, cargarSesion } from './core.js';
+import { api, el, campo, modal, toastErr, toastOk, cargarSesion } from './core.js';
 
 // Trama de triángulos tenue (lenguaje editorial "Gauss") con el acento magenta de marca.
 const MESH = `<svg class="mesh" viewBox="0 0 400 400" preserveAspectRatio="xMidYMid slice" xmlns="http://www.w3.org/2000/svg">
@@ -64,6 +64,74 @@ export function vistaLogin(onLogin) {
 
 function logo(inverso) {
   return el(`img.brandmark${inverso ? '.inv' : ''}`, { src: '/assets/logo-xarxatec.png', alt: 'Xarxatec Activa' });
+}
+
+/* -------------------------- Cambio de contraseña -------------------------- */
+// Cambio VOLUNTARIO desde el panel (modal).
+export function abrirCambioPassword() {
+  const actual = el('input', { type: 'password' });
+  const nueva = el('input', { type: 'password' });
+  const repetir = el('input', { type: 'password' });
+  modal({
+    title: 'Cambiar contraseña',
+    body: el('div.stack', {}, [
+      campo('Contraseña actual', actual),
+      campo('Nueva contraseña', nueva, 'Entre 12 y 256 caracteres.'),
+      campo('Repite la nueva', repetir),
+    ]),
+    actions: [{ label: 'Guardar', cls: 'primary', onClick: async () => {
+      if (!nueva.value || nueva.value !== repetir.value) { toastErr('Las contraseñas no coinciden'); return true; }
+      try {
+        await api('/auth/password', { method: 'POST', body: { actual: actual.value, nueva: nueva.value } });
+        toastOk('Contraseña actualizada');
+        return false;
+      } catch (err) {
+        toastErr(err.status === 401 ? 'La contraseña actual no es correcta' : (err.message || 'No se pudo cambiar'));
+        return true;
+      }
+    } }],
+  });
+}
+
+// Cambio OBLIGATORIO en el primer acceso: pantalla bloqueante (no hay shell hasta
+// que se cambie; solo se puede cerrar sesión).
+export function vistaCambioObligatorio(onDone, onLogout) {
+  const actual = el('input', { type: 'password', autofocus: true });
+  const nueva = el('input', { type: 'password' });
+  const repetir = el('input', { type: 'password' });
+  const btn = el('button.btn.primary.block', { type: 'submit' }, 'Guardar y continuar');
+  async function enviar(e) {
+    e.preventDefault();
+    if (!nueva.value || nueva.value !== repetir.value) { toastErr('Las contraseñas no coinciden'); return; }
+    btn.disabled = true;
+    try {
+      await api('/auth/password', { method: 'POST', body: { actual: actual.value, nueva: nueva.value } });
+      await cargarSesion();
+      toastOk('Contraseña actualizada');
+      onDone();
+    } catch (err) {
+      toastErr(err.status === 401 ? 'La contraseña actual no es correcta' : (err.message || 'No se pudo cambiar'));
+      btn.disabled = false;
+    }
+  }
+  const form = el('form.stack', { onsubmit: enviar }, [
+    campo('Contraseña actual', actual, 'La que te facilitaron al crear la cuenta.'),
+    campo('Nueva contraseña', nueva, 'Entre 12 y 256 caracteres.'),
+    campo('Repite la nueva', repetir),
+    btn,
+  ]);
+  return el('div.auth-form-side', { style: 'min-height:100vh' }, [
+    el('div.auth-card.card.pad-lg', {}, [
+      el('img.brandmark', { src: '/assets/logo-xarxatec.png', alt: 'Xarxatec Activa' }),
+      el('span.badge.warn', { text: 'Acción requerida' }),
+      el('h2', { style: 'margin-top:10px', text: 'Cambia tu contraseña' }),
+      el('p.muted', { text: 'Por seguridad, antes de usar la plataforma debes sustituir la contraseña inicial por una tuya.' }),
+      form,
+      el('p.hint', { style: 'margin-top:14px' }, [
+        el('a', { href: '#', onclick: (e) => { e.preventDefault(); onLogout(); }, text: 'Cerrar sesión' }),
+      ]),
+    ]),
+  ]);
 }
 
 // Página de verificación de email: token por querystring (?verify=TOKEN) o manual.

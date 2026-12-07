@@ -130,6 +130,10 @@ try {
   // Inactivo → oculto en todo el escaparate.
   await crearAlumnoDemo({ nombre: 'David Pons (inactivo)', email: 'david@demo.activa', edition_id: otono.id, activo: false, consiente: true, ficha: { bio: 'Perfil inactivo.' } });
 
+  // Las cuentas nacen con must_change_password=true (cambio obligatorio en el 1er
+  // acceso). Para la demo lo desactivamos: los accesos de abajo entran directos.
+  await sql`update "User" set must_change_password = false where email like '%@demo.activa' or email = 'admin@activa.dev'`;
+
   console.log('\n✓ DEMO sembrada. Accesos (contraseña: ' + PASS + '):');
   console.log('  ADMIN   admin@activa.dev');
   console.log('  EMPRESA socio1@demo.activa  (Nortech, socia)');

@@ -2,7 +2,7 @@ import { Hono } from 'hono';
 import type { Sql } from 'postgres';
 import { autenticar } from './auth.js';
 import { crearSesion, eliminarSesionPorToken } from '../model/session.js';
-import { obtenerUsuarioPublico, crearUsuario, esRol } from '../model/user.js';
+import { obtenerUsuarioPublico, crearUsuario, cambiarPassword, esRol } from '../model/user.js';
 import { crearTokenVerificacion, verificarEmail, prepararReenvioVerificacion } from '../model/email_verification.js';
 import { crearEdicion, listarEdiciones, obtenerEdicion, cerrarEdicion } from '../model/edition.js';
 import {
@@ -289,6 +289,25 @@ export function crearApp(sql: Sql, opciones: OpcionesApp = {}): Hono<AppEnv> {
     const usuario = await obtenerUsuarioPublico(sql, actor.id);
     if (!usuario) return c.json({ error: 'No autenticado' }, 401);
     return c.json(usuario, 200);
+  });
+
+  // POST /api/auth/password — el propio usuario cambia su contraseña. Pide la
+  // actual + la nueva. No exige email verificado: es la vía para desbloquear el
+  // cambio OBLIGATORIO del primer acceso. Limpia `must_change_password`.
+  app.post('/api/auth/password', requiereAuth(sql), async (c) => {
+    const actor = c.get('actor');
+    const body = (await c.req.json().catch(() => null)) as { actual?: unknown; nueva?: unknown } | null;
+    if (!body || typeof body.actual !== 'string' || typeof body.nueva !== 'string') {
+      return c.json({ error: 'Datos no válidos' }, 400);
+    }
+    try {
+      const r = await cambiarPassword(sql, actor.id, body.actual, body.nueva);
+      if (r === 'credencial-invalida') return c.json({ error: 'La contraseña actual no es correcta' }, 401);
+      return c.json({ ok: true }, 200);
+    } catch (err) {
+      if (err instanceof DatosInvalidosError) return c.json({ error: err.message }, 400);
+      throw err;
+    }
   });
 
   // --- Ediciones (administración, solo ADMIN) ---------------------------------

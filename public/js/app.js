@@ -1,5 +1,5 @@
 import { api, el, clear, avatar, store, cargarSesion, toastOk } from './core.js';
-import { vistaLogin, vistaVerificar } from './views-auth.js';
+import { vistaLogin, vistaVerificar, vistaCambioObligatorio, abrirCambioPassword } from './views-auth.js';
 import { vistaAdmin } from './views-admin.js';
 import { vistaAlumno } from './views-alumno.js';
 import {
@@ -36,6 +36,7 @@ function shell(contenido, ruta) {
       nav,
       el('div.right', {}, [
         el('div.who', {}, [el('div', { style: 'text-align:right' }, [el('div', { style: 'font-weight:600;font-size:.88rem', text: me.email }), el('div.role', { text: roleLabel })]), avatar(me.email)]),
+        el('button.btn.sm.ghost', { style: 'color:#fff;border-color:rgba(255,255,255,.25)', onclick: abrirCambioPassword, title: 'Cambiar contraseña' }, 'Contraseña'),
         el('button.btn.sm.ghost', { style: 'color:#fff;border-color:rgba(255,255,255,.25)', onclick: logout }, 'Salir'),
       ]),
     ]),
@@ -69,6 +70,15 @@ async function render() {
   }
 
   const me = store.me;
+
+  // Cambio de contraseña OBLIGATORIO en el primer acceso: bloquea toda la app
+  // (ningún shell ni ruta) hasta que el usuario establezca su contraseña.
+  if (me.must_change_password) {
+    clear(appRoot);
+    appRoot.append(vistaCambioObligatorio(() => { location.hash = HOME[store.me.rol]; render(); }, logout));
+    return;
+  }
+
   const ruta = hash || HOME[me.rol];
   const page = el('div');
 
