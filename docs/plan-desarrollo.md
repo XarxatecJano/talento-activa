@@ -372,7 +372,8 @@ En cada conexión, de forma autónoma:
   Tests en `cron.test.ts` (503/401 puros + 200 con BD).
 
 > Orden sugerido: T35 → T36 → T37 → T38 → T39. **Fase 3 COMPLETA (2026-12-07).**
-> Fase 4 (chatbot con guardarraíles, auto-miniaturas) sin detallar aún.
+> **Fase 4** (chatbot con guardarraíles, auto-miniaturas): **APLAZADA** por decisión
+> del responsable (2026-12-07). No se implementa de momento; sin detallar en tareas.
 
 ## Decisiones de cierre de Fase 1 (revisión 2026-11-26)
 
