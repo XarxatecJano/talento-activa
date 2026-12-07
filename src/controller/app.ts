@@ -4,6 +4,7 @@ import { autenticar } from './auth.js';
 import { crearSesion, eliminarSesionPorToken } from '../model/session.js';
 import { obtenerUsuarioPublico, crearUsuario, cambiarPassword, esRol } from '../model/user.js';
 import { crearTokenVerificacion, verificarEmail, prepararReenvioVerificacion } from '../model/email_verification.js';
+import { crearSolicitudReset, restablecerPassword } from '../model/password_reset.js';
 import { crearEdicion, listarEdiciones, obtenerEdicion, cerrarEdicion } from '../model/edition.js';
 import {
   crearAlumno,
@@ -272,6 +273,42 @@ export function crearApp(sql: Sql, opciones: OpcionesApp = {}): Hono<AppEnv> {
       }
     }
     return c.json({ ok: true }, 200);
+  });
+
+  // POST /api/auth/password/forgot — solicita recuperación de contraseña. Público.
+  // Responde SIEMPRE genérico (anti-enumeración): no revela si el email existe. Si
+  // la cuenta existe, invalida enlaces previos y envía uno nuevo (válido 2 h).
+  app.post('/api/auth/password/forgot', async (c) => {
+    const body = (await c.req.json().catch(() => null)) as { email?: unknown } | null;
+    if (!body || typeof body.email !== 'string') {
+      return c.json({ error: 'Datos no válidos' }, 400);
+    }
+    const solicitud = await crearSolicitudReset(sql, body.email);
+    if (solicitud) {
+      try {
+        await enviador.enviarReseteo?.(body.email, solicitud.token);
+      } catch {
+        /* el fallo de envío no cambia la respuesta genérica */
+      }
+    }
+    return c.json({ ok: true }, 200);
+  });
+
+  // POST /api/auth/password/reset — consume el token y fija la nueva contraseña.
+  // Público (el usuario llega desde el enlace del email). De un solo uso.
+  app.post('/api/auth/password/reset', async (c) => {
+    const body = (await c.req.json().catch(() => null)) as { token?: unknown; password?: unknown } | null;
+    if (!body || typeof body.token !== 'string' || typeof body.password !== 'string') {
+      return c.json({ error: 'Datos no válidos' }, 400);
+    }
+    try {
+      const r = await restablecerPassword(sql, body.token, body.password);
+      if (r === 'token-invalido') return c.json({ error: 'Enlace no válido o caducado' }, 400);
+      return c.json({ ok: true }, 200);
+    } catch (err) {
+      if (err instanceof DatosInvalidosError) return c.json({ error: err.message }, 400);
+      throw err;
+    }
   });
 
   // POST /api/auth/logout — borra la sesión y limpia la cookie. Idempotente.

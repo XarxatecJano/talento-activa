@@ -1,5 +1,5 @@
 import { api, el, clear, avatar, store, cargarSesion, toastOk } from './core.js';
-import { vistaLogin, vistaVerificar, vistaCambioObligatorio, abrirCambioPassword } from './views-auth.js';
+import { vistaLogin, vistaVerificar, vistaOlvido, vistaReset, vistaCambioObligatorio, abrirCambioPassword } from './views-auth.js';
 import { vistaAdmin } from './views-admin.js';
 import { vistaAlumno } from './views-alumno.js';
 import {
@@ -58,11 +58,21 @@ async function render() {
   const hash = location.hash || '';
   const params = new URLSearchParams(location.search);
   const verifyToken = params.get('verify');
+  const resetToken = params.get('reset');
 
   // Rutas públicas
   if (!store.me) {
+    const alLogin = () => { history.replaceState({}, '', location.pathname); location.hash = '#/login'; render(); };
     if (hash.startsWith('#/verificar') || verifyToken) {
-      clear(appRoot); appRoot.append(vistaVerificar(verifyToken, () => { history.replaceState({}, '', location.pathname); location.hash = '#/login'; render(); }));
+      clear(appRoot); appRoot.append(vistaVerificar(verifyToken, alLogin));
+      return;
+    }
+    if (hash.startsWith('#/reset') || resetToken) {
+      clear(appRoot); appRoot.append(vistaReset(resetToken, alLogin));
+      return;
+    }
+    if (hash.startsWith('#/olvido')) {
+      clear(appRoot); appRoot.append(vistaOlvido());
       return;
     }
     clear(appRoot); appRoot.append(vistaLogin(() => { location.hash = HOME[store.me.rol]; render(); }));

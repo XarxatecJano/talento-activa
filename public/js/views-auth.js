@@ -56,7 +56,8 @@ export function vistaLogin(onLogin) {
         el('h2', { text: 'Acceso a la plataforma' }),
         el('p.muted', { text: 'Introduce tus credenciales. El acceso es solo por invitación.' }),
         form,
-        el('p.hint', { style: 'margin-top:16px', text: '¿Primera vez? Revisa el correo de invitación para verificar tu cuenta.' }),
+        el('p.hint', { style: 'margin-top:14px' }, [el('a', { href: '#/olvido', text: '¿Olvidaste tu contraseña?' })]),
+        el('p.hint', { style: 'margin-top:6px', text: '¿Primera vez? Revisa el correo de invitación para verificar tu cuenta.' }),
       ]),
     ]),
   ]);
@@ -64,6 +65,69 @@ export function vistaLogin(onLogin) {
 
 function logo(inverso) {
   return el(`img.brandmark${inverso ? '.inv' : ''}`, { src: '/assets/logo-xarxatec.png', alt: 'Xarxatec Activa' });
+}
+
+/* ----------------------- Recuperación de contraseña ----------------------- */
+// Paso 1: solicitar el enlace por email.
+export function vistaOlvido() {
+  const email = el('input', { type: 'email', placeholder: 'tucorreo@empresa.com', autofocus: true });
+  const btn = el('button.btn.primary.block', { type: 'submit' }, 'Enviar enlace');
+  async function enviar(e) {
+    e.preventDefault();
+    if (!email.value.trim()) { toastErr('Indica tu email'); return; }
+    btn.disabled = true;
+    try {
+      await api('/auth/password/forgot', { method: 'POST', body: { email: email.value.trim() } });
+      // Respuesta genérica (anti-enumeración): no revela si el email existe.
+      toastOk('Si existe una cuenta con ese email, te hemos enviado un enlace');
+    } catch (err) {
+      toastErr(err.message || 'No se pudo enviar');
+    } finally {
+      btn.disabled = false;
+    }
+  }
+  return el('div.auth-form-side', { style: 'min-height:100vh' }, [
+    el('div.auth-card.card.pad-lg', {}, [
+      el('img.brandmark', { src: '/assets/logo-xarxatec.png', alt: 'Xarxatec Activa' }),
+      el('h2', { text: 'Recuperar contraseña' }),
+      el('p.muted', { text: 'Introduce tu email y te enviaremos un enlace para crear una contraseña nueva (válido 2 horas).' }),
+      el('form.stack', { onsubmit: enviar }, [campo('Tu email', email), btn]),
+      el('p.hint', { style: 'margin-top:14px' }, [el('a', { href: '#/login', text: 'Volver al acceso' })]),
+    ]),
+  ]);
+}
+
+// Paso 2: fijar la nueva contraseña con el token del email (?reset=TOKEN).
+export function vistaReset(token, onDone) {
+  const nueva = el('input', { type: 'password', autofocus: true });
+  const repetir = el('input', { type: 'password' });
+  const btn = el('button.btn.primary.block', { type: 'submit' }, 'Guardar contraseña');
+  async function enviar(e) {
+    e.preventDefault();
+    if (!nueva.value || nueva.value !== repetir.value) { toastErr('Las contraseñas no coinciden'); return; }
+    btn.disabled = true;
+    try {
+      await api('/auth/password/reset', { method: 'POST', body: { token, password: nueva.value } });
+      toastOk('Contraseña actualizada, ya puedes entrar');
+      setTimeout(onDone, 1200);
+    } catch (err) {
+      toastErr(err.message || 'Enlace no válido o caducado');
+      btn.disabled = false;
+    }
+  }
+  return el('div.auth-form-side', { style: 'min-height:100vh' }, [
+    el('div.auth-card.card.pad-lg', {}, [
+      el('img.brandmark', { src: '/assets/logo-xarxatec.png', alt: 'Xarxatec Activa' }),
+      el('h2', { text: 'Nueva contraseña' }),
+      el('p.muted', { text: 'Elige una contraseña nueva para tu cuenta.' }),
+      el('form.stack', { onsubmit: enviar }, [
+        campo('Nueva contraseña', nueva, 'Entre 12 y 256 caracteres.'),
+        campo('Repite la nueva', repetir),
+        btn,
+      ]),
+      el('p.hint', { style: 'margin-top:14px' }, [el('a', { href: '#/login', text: 'Volver al acceso' })]),
+    ]),
+  ]);
 }
 
 /* -------------------------- Cambio de contraseña -------------------------- */

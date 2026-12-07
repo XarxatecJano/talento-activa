@@ -204,6 +204,10 @@
     "tests/controller/cambio-password.test.ts": {
       "sha256": "d9336599291c5ad556114ef2cfc572543ae7a2ec8c47e87149595f63106d1c6e",
       "lockedAt": "2026-12-07T12:01:19.695Z"
+    },
+    "tests/controller/reset-password.test.ts": {
+      "sha256": "845dc11d781653d0e17d4bd57aba5aded522d40ebaec7f2a539e584922cd56c6",
+      "lockedAt": "2026-12-07T12:08:08.327Z"
     }
   }
 }

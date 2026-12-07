@@ -191,6 +191,21 @@ create table if not exists "Email_verification_token" (
 create index if not exists email_verification_token_user_idx on "Email_verification_token" (user_id);
 
 -- -----------------------------------------------------------------------------
+-- Password_reset_token (recuperación de contraseña por email; un solo uso)
+-- Mismo patrón que la verificación: se guarda SOLO el SHA-256 del token.
+-- -----------------------------------------------------------------------------
+create table if not exists "Password_reset_token" (
+    id           uuid        primary key default gen_random_uuid(),
+    user_id      uuid        not null references "User" (id) on delete cascade,
+    token_sha256 text        not null unique,            -- SHA-256 hex, un solo uso
+    expires_at   timestamptz not null,
+    used_at      timestamptz,                            -- null si no usado
+    created_at   timestamptz not null default now()
+);
+
+create index if not exists password_reset_token_user_idx on "Password_reset_token" (user_id);
+
+-- -----------------------------------------------------------------------------
 -- Reminder_state (1:1 con Student; ciclo de recordatorios)
 -- -----------------------------------------------------------------------------
 create table if not exists "Reminder_state" (
