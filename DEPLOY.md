@@ -59,8 +59,16 @@ En Vercel → Project → **Settings → Environment Variables** (entorno *Produ
 | `RESEND_API_KEY` | No* | API key de [Resend](https://resend.com) para enviar emails. |
 | `RESEND_FROM` | No* | Remitente verificado, p. ej. `Xarxatec Activa <no-reply@tudominio.com>`. |
 | `APP_URL` | No* | URL pública de la app (p. ej. `https://tu-app.vercel.app`); se usa en el enlace de verificación. |
+| `CRON_SECRET` | No** | Secreto que protege `POST /api/cron/recordatorios` (cron de recordatorios, Fase 3). |
 
 `NODE_ENV=production` lo pone Vercel automáticamente (activa la cookie `Secure`).
+
+\*\* **Cron de recordatorios**: si no defines `CRON_SECRET`, el endpoint del cron
+responde `503` y el ciclo de recordatorios (invitación → 14/21/25 días → inactivo a
+los 30 → anual) **no corre**. Genera uno con
+`node -e "console.log(require('crypto').randomBytes(32).toString('base64url'))"` y
+añádelo en Vercel. Vercel Cron añade automáticamente `Authorization: Bearer
+$CRON_SECRET` al invocar el schedule de `vercel.json` (ver sección 6).
 
 \* **Email**: si no defines las tres variables `RESEND_*`/`APP_URL`, el envío es un
 no-op: las cuentas se crean pero **no se envía la verificación**, y como las cuentas
@@ -117,3 +125,37 @@ de alta ediciones, alumnos y empresas.
   lo ejecutes contra producción.
 - **Listado de alumnos para admin**: la API aún no lo expone (el panel gestiona por
   alta + acciones por id). Es una tarea de backend pendiente.
+
+---
+
+## 6. Cron de recordatorios (Fase 3)
+
+El ciclo de vida de la ficha (invitación al finalizar → recordatorios a los 14/21/25
+días → marcado **inactivo** a los 30 si no se rellena → recordatorio **anual** a los
+activos completados) lo dispara un endpoint protegido que conviene ejecutar **a diario**:
+
+- Endpoint: `POST /api/cron/recordatorios` (también acepta `GET`). Protegido por
+  `CRON_SECRET` (cabecera `Authorization: Bearer <secret>` o `X-Cron-Secret`). Sin
+  `CRON_SECRET` → `503`; secreto incorrecto → `401`. Responde el resumen
+  `{ recordados, inactivados, anuales }`.
+- **Vercel Cron** (recomendado): ya está declarado en `vercel.json`
+  (`"crons": [{ "path": "/api/cron/recordatorios", "schedule": "0 6 * * *" }]`, 06:00
+  UTC diario). Vercel añade solo la cabecera `Authorization: Bearer $CRON_SECRET`, así
+  que basta con tener la variable `CRON_SECRET` configurada. (Nota: Vercel Cron solo
+  está disponible en planes que lo incluyan.)
+- **Migración de BD**: el ciclo usa la columna `Reminder_state.last_annual_at`. Si tu
+  BD se creó antes de la Fase 3, re-ejecuta `docs/seed.sql` (es idempotente e incluye
+  `alter table "Reminder_state" add column if not exists last_annual_at timestamptz;`)
+  o corre solo ese `alter` en el SQL Editor.
+- **Alternativa sin Vercel Cron** (`pg_cron` en Supabase): programa una llamada HTTP
+  con las extensiones `pg_cron` + `pg_net`:
+  ```sql
+  -- En Supabase (una vez): habilita las extensiones en Database → Extensions.
+  select cron.schedule(
+    'recordatorios-diario', '0 6 * * *',
+    $$ select net.http_post(
+         url    := 'https://tu-app.vercel.app/api/cron/recordatorios',
+         headers:= jsonb_build_object('Authorization', 'Bearer ' || '<CRON_SECRET>')
+       ); $$
+  );
+  ```

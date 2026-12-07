@@ -216,6 +216,34 @@
     "tests/controller/storage-upload.test.ts": {
       "sha256": "7efdce5c74a4ba503892a2482c69509b98e81e84c99d3e38864cfc232e9bf1ee",
       "lockedAt": "2026-12-07T14:50:23.300Z"
+    },
+    "tests/controller/email-ciclo.test.ts": {
+      "sha256": "f5d2ddd6e811a15e6b42ee8ca8bc952d9a29831ee78d2579c2371fc7ba2ae1eb",
+      "lockedAt": "2026-12-07T15:54:43.449Z"
+    },
+    "tests/model/ciclo-ficha.test.ts": {
+      "sha256": "0f6f2b379ad5d1648e11b7fa7b5d3c01396c39eb0afbf52bd03466f367c6f1ce",
+      "lockedAt": "2026-12-07T15:54:43.450Z"
+    },
+    "tests/controller/invitacion-alta.test.ts": {
+      "sha256": "e1242756fbd9b3fb3bac3bb8b9b75f632d5e95cfa786560fad3589b87cd57e78",
+      "lockedAt": "2026-12-07T15:54:43.451Z"
+    },
+    "tests/model/recordatorios.test.ts": {
+      "sha256": "721be8d4b4a752f26ad5c5a24436bcb2cfd525efbb2c4d7dfba001a4f6d469fb",
+      "lockedAt": "2026-12-07T15:54:43.451Z"
+    },
+    "tests/model/recordatorio-anual.test.ts": {
+      "sha256": "5284d8e6f9f124d932e8cc92984b6eeae1f9a091d920d0400c47ee2d03a87734",
+      "lockedAt": "2026-12-07T15:54:43.451Z"
+    },
+    "tests/model/reparar-reminder.test.ts": {
+      "sha256": "1fb8b34533cbbdb5b2f2bfbb816aa97812d4b24096811cf88c71531b4cc1d1da",
+      "lockedAt": "2026-12-07T15:54:43.451Z"
+    },
+    "tests/controller/cron.test.ts": {
+      "sha256": "212a4794ee23d3323d2141027b983330242838031269aeb99d046a9b9babed50",
+      "lockedAt": "2026-12-07T15:54:43.451Z"
     }
   }
 }

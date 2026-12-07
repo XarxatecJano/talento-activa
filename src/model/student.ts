@@ -2,6 +2,7 @@ import type { Sql, ISql } from 'postgres';
 import { insertarUsuario } from './user.js';
 import type { UsuarioPublico } from './user.js';
 import { registrarAuditoria } from './audit.js';
+import { reflejarFichaCompletada } from './recordatorios.js';
 import { validarUrlOpcional } from './project.js';
 import { DatosInvalidosError, EmailYaRegistradoError } from './errors.js';
 
@@ -145,7 +146,10 @@ export async function actualizarFicha(
         cv_url = ${elegir('cv_url')},
         linkedin = ${elegir('linkedin')},
         github = ${elegir('github')},
-        privacy = ${tx.json(privacy as Parameters<typeof tx.json>[0])}
+        privacy = ${tx.json(privacy as Parameters<typeof tx.json>[0])},
+        -- Primera vez que el alumno rellena su ficha: sella filled_at (parada del
+        -- ciclo de recordatorios, Fase 3). coalesce => solo se sella una vez.
+        filled_at = coalesce(filled_at, now())
       where user_id = ${userId}
     `;
 
@@ -165,6 +169,12 @@ export async function actualizarFicha(
       datosAnteriores,
       datosNuevos,
     });
+
+    // Primera vez que se rellena la ficha: refleja el completado en el ciclo de
+    // recordatorios (idempotente; se audita como mutación de Reminder_state).
+    if (previa.filled_at === null) {
+      await reflejarFichaCompletada(tx, previa.id, idActor);
+    }
 
     const filas = await tx<FichaStudent[]>`
       select ${PROY_FICHA(tx)} from "Student" where user_id = ${userId}

@@ -12,6 +12,22 @@ export interface EnviadorEmail {
    * con `enviador.enviarReseteo?.(...)`.
    */
   enviarReseteo?(destino: string, token: string): Promise<void>;
+  /**
+   * Email de invitación a rellenar la ficha, al dar de alta un alumno finalizado
+   * (distinto de la verificación). Si se pasa `token` (el de verificación), el
+   * enlace lleva directo a verificar + rellenar. Opcional (ver `enviarReseteo`).
+   */
+  enviarInvitacion?(destino: string, token?: string): Promise<void>;
+  /**
+   * Recordatorio del ciclo de vida de la ficha para un alumno que aún no la ha
+   * rellenado. `hito` identifica el aviso (1, 2, 3…). Opcional.
+   */
+  enviarRecordatorio?(destino: string, hito: number): Promise<void>;
+  /**
+   * Recordatorio anual de revisión de datos para un alumno activo y con la ficha
+   * completada. Opcional.
+   */
+  enviarRecordatorioAnual?(destino: string): Promise<void>;
 }
 
 /** Enviador por defecto: no hace nada. Útil en dev/test sin proveedor configurado. */
@@ -20,6 +36,15 @@ export const enviadorNoop: EnviadorEmail = {
     /* no-op */
   },
   async enviarReseteo(): Promise<void> {
+    /* no-op */
+  },
+  async enviarInvitacion(): Promise<void> {
+    /* no-op */
+  },
+  async enviarRecordatorio(): Promise<void> {
+    /* no-op */
+  },
+  async enviarRecordatorioAnual(): Promise<void> {
     /* no-op */
   },
 };

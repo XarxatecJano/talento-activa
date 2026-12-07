@@ -79,5 +79,41 @@ export function crearEnviador(): EnviadorEmail {
         pie: 'Si no has sido tú, ignora este correo: tu contraseña no cambiará. O copia este enlace:',
       }));
     },
+    async enviarInvitacion(destino: string, token?: string): Promise<void> {
+      // Si llega el token de verificación, el enlace verifica y lleva a la ficha
+      // de una vez; si no, apunta al acceso de la app.
+      const url = token ? `${base}/?verify=${encodeURIComponent(token)}` : `${base}/`;
+      await enviarResend(apiKey, from, destino, '¡Enhorabuena! Completa tu perfil · Xarxatec Activa', plantilla({
+        titulo: 'Enhorabuena por finalizar la formación',
+        intro: 'Ya formas parte de Xarxatec Activa. Completa tu ficha para que las empresas puedan descubrir tu perfil, tus proyectos y contactarte.',
+        cta: 'Rellenar mi ficha',
+        url,
+        pie: 'Accede cuando quieras desde:',
+      }));
+    },
+    async enviarRecordatorio(destino: string, hito: number): Promise<void> {
+      const url = `${base}/`;
+      const intro =
+        hito >= 3
+          ? 'Tu ficha de Xarxatec Activa sigue sin completarse. Es el último aviso: si no la rellenas en los próximos días, tu perfil pasará a inactivo y dejará de mostrarse a las empresas.'
+          : 'Tu ficha de Xarxatec Activa aún está incompleta. Dedícale unos minutos para que las empresas puedan encontrarte: añade tu bio, tus skills y tus proyectos.';
+      await enviarResend(apiKey, from, destino, 'Recordatorio: completa tu perfil · Xarxatec Activa', plantilla({
+        titulo: 'Te falta completar tu ficha',
+        intro,
+        cta: 'Completar mi ficha',
+        url,
+        pie: 'Accede desde:',
+      }));
+    },
+    async enviarRecordatorioAnual(destino: string): Promise<void> {
+      const url = `${base}/`;
+      await enviarResend(apiKey, from, destino, 'Revisa tus datos · Xarxatec Activa', plantilla({
+        titulo: 'Mantén tu perfil al día',
+        intro: 'Ha pasado un año. Revisa que tus datos, tu disponibilidad y tus proyectos sigan actualizados para que las empresas vean tu mejor versión.',
+        cta: 'Revisar mi perfil',
+        url,
+        pie: 'Accede desde:',
+      }));
+    },
   };
 }

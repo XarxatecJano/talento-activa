@@ -1,4 +1,5 @@
 import { Hono } from 'hono';
+import type { Context } from 'hono';
 import type { Sql } from 'postgres';
 import { autenticar } from './auth.js';
 import { crearSesion, eliminarSesionPorToken } from '../model/session.js';
@@ -160,6 +161,8 @@ function parsearCambiosProyecto(body: unknown): CambiosProyecto | null {
   return Object.keys(cambios).length > 0 ? cambios : null;
 }
 import { bodyLimit } from 'hono/body-limit';
+import { timingSafeEqual } from 'node:crypto';
+import { crearReminderState, procesarRecordatorios, procesarRecordatoriosAnuales } from '../model/recordatorios.js';
 import { enviadorNoop, type EnviadorEmail } from './email.js';
 import {
   validarArchivo,
@@ -204,6 +207,17 @@ async function leerArchivoSubido(c: {
 }
 
 /**
+ * Compara dos secretos en tiempo constante (evita oráculos de temporización al
+ * validar `CRON_SECRET`). Longitudes distintas → false sin filtrar la diferencia.
+ */
+function comparacionSegura(a: string, b: string): boolean {
+  const ba = Buffer.from(a);
+  const bb = Buffer.from(b);
+  if (ba.length !== bb.length) return false;
+  return timingSafeEqual(ba, bb);
+}
+
+/**
  * Construye la app Hono con las rutas de la API. Recibe el cliente `sql` por
  * inyección para poder testear con una BD real sin depender de un singleton.
  */
@@ -219,6 +233,30 @@ export function crearApp(sql: Sql, opciones: OpcionesApp = {}): Hono<AppEnv> {
 
   // GET /api/health — señal de vida (sin autenticación).
   app.get('/api/health', (c) => c.json({ status: 'ok' }));
+
+  // /api/cron/recordatorios — disparador del ciclo de recordatorios (Fase 3).
+  // NO lleva sesión de usuario: lo protege el secreto `CRON_SECRET`. Si el secreto
+  // no está configurado → 503 (no ejecutable); si falta o no coincide → 401. Ejecuta
+  // el tick + el recordatorio anual con `ahora = new Date()` (raíz de composición) y
+  // responde el resumen. La lógica vive en el modelo. Se registra en GET y POST:
+  // Vercel Cron invoca con GET añadiendo `Authorization: Bearer $CRON_SECRET`
+  // automáticamente; POST queda para invocación manual / otros schedulers.
+  const manejarCron = async (c: Context<AppEnv>) => {
+    const secreto = process.env.CRON_SECRET?.trim();
+    if (!secreto) return c.json({ error: 'Cron no configurado' }, 503);
+
+    const bearer = c.req.header('Authorization')?.replace(/^Bearer\s+/i, '');
+    const presentado = bearer ?? c.req.header('X-Cron-Secret');
+    if (!presentado || !comparacionSegura(presentado, secreto)) {
+      return c.json({ error: 'No autorizado' }, 401);
+    }
+
+    const ahora = new Date();
+    const tick = await procesarRecordatorios(sql, ahora, enviador);
+    const anual = await procesarRecordatoriosAnuales(sql, ahora, enviador);
+    return c.json({ ...tick, anuales: anual.anuales }, 200);
+  };
+  app.on(['GET', 'POST'], '/api/cron/recordatorios', manejarCron);
 
   // POST /api/auth/login — crea una sesión nueva (invalidando la previa de la
   // cookie) si las credenciales son válidas. Anti-enumeración en `autenticar`.
@@ -452,10 +490,16 @@ export function crearApp(sql: Sql, opciones: OpcionesApp = {}): Hono<AppEnv> {
         { email: body.email, password: body.password, nombre: body.nombre, edition_id: body.edition_id },
         actor.id,
       );
-      // Envía la verificación al alumno (best-effort).
+      // Arranca el ciclo de recordatorios de la ficha (Fase 3): invited_at = now().
+      // Idempotente (on conflict do nothing); audita el INSERT de Reminder_state.
+      await crearReminderState(sql, student.id, actor.id);
+      // Envía la verificación y la invitación a rellenar la ficha al alumno
+      // (best-effort). La invitación lleva el token de verificación para que un
+      // solo clic verifique y lleve a la ficha (ver `enviarInvitacion`).
       try {
         const { token } = await crearTokenVerificacion(sql, usuario.id);
         await enviador.enviarVerificacion(usuario.email, token);
+        await enviador.enviarInvitacion?.(usuario.email, token);
       } catch {
         /* el fallo de envío no invalida el alta */
       }

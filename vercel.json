@@ -6,6 +6,9 @@
   "rewrites": [
     { "source": "/api/:path*", "destination": "/api/index?__apipath=:path*" }
   ],
+  "crons": [
+    { "path": "/api/cron/recordatorios", "schedule": "0 6 * * *" }
+  ],
   "headers": [
     {
       "source": "/(.*)",

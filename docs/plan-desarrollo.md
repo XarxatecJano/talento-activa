@@ -302,6 +302,78 @@ En cada conexión, de forma autónoma:
 > Orden sugerido: T21/T22 (habilitadores) → T23 → T24/T25/T26/T27 → T28/T29. El
 > frontend (T30→T34) avanza en paralelo según haya endpoints; T30 primero.
 
+## Backlog de tareas (Fase 3 — Automatizaciones)
+
+> Detallada el 2026-12-07. El actor es **el Sistema** (job programado), no un
+> humano. Modela el ciclo de vida de la ficha del alumno con `Reminder_state`
+> (ya en `seed.sql`: `student_id, invited_at, recordatorios_enviados, filled_at,
+> estado ∈ {pendiente, completado, inactivo}`). TDD + tests bloqueados.
+>
+> **Decisiones de arquitectura:**
+> (1) **Disparador = endpoint protegido** `POST /api/cron/recordatorios` con un
+> secreto `CRON_SECRET` (cabecera `Authorization: Bearer` o `X-Cron-Secret`),
+> invocable por **Vercel Cron**; `pg_cron` queda documentado como alternativa. El
+> endpoint solo invoca el "tick"; toda la lógica vive en el modelo y es lo testeable.
+> (2) **Idempotencia y determinismo:** el tick recibe `ahora` por parámetro (no
+> `Date.now()` dentro) para poder testear cada hito; nunca reenvía el mismo hito
+> (se guía por `recordatorios_enviados`/marcas) → se puede ejecutar N veces al día
+> sin duplicar correos. (3) **Auditoría** en cada mutación de negocio (inactivación,
+> avance del ciclo); los envíos de email no se auditan como secretos.
+
+### Habilitadores de email
+- [x] **T35 · Plantillas y métodos de email del ciclo:** extiende `EnviadorEmail`
+  con `enviarInvitacion`, `enviarRecordatorio(destino, token?, nºhito)` y
+  `enviarRecordatorioAnual`, con sus plantillas de marca en `email-resend.ts`
+  (reutiliza `plantilla()`). Dobles de test actualizados. Opcionales (`?.`) para no
+  romper dobles existentes. **Hecho:** métodos opcionales en `email.ts`
+  (+`enviadorNoop`), 3 plantillas de marca en `email-resend.ts` (la invitación
+  incrusta el token de verificación; el recordatorio distingue el último aviso).
+  Tests en `tests/controller/email-ciclo.test.ts` (puros, `fetch` mockeado).
+
+### Ciclo de vida
+- [x] **T36 · Invitación al finalizar + arranque del ciclo:** al dar de alta un
+  alumno (alta = finalizado), crear `Reminder_state` con `invited_at=ahora`,
+  `estado='pendiente'`, y enviar el **email de invitación** a rellenar la ficha
+  (distinto de la verificación). Al rellenar la ficha por primera vez (`filled_at`
+  pasa de null a valor en `actualizarFicha`), reflejarlo en `Reminder_state`
+  (`filled_at`, `estado='completado'`) → el ciclo se detiene. Audita. Tests.
+  **Hecho:** `actualizarFicha` sella `filled_at` (`coalesce`) y llama a
+  `reflejarFichaCompletada` (idempotente, audita); `crearReminderState` (audita
+  INSERT). **Decisión:** el `Reminder_state` se crea en el **controlador**
+  `POST /api/alumnos`, no dentro de `crearAlumno` (evita romper el test bloqueado
+  `olvido.test.ts`, que inserta la fila a mano); la pérdida de atomicidad se cubre
+  con la auto-reparación de T37. Tests en `ciclo-ficha.test.ts` e
+  `invitacion-alta.test.ts`.
+- [x] **T37 · Motor de recordatorios (tick):** `procesarRecordatorios(sql, ahora,
+  enviador)` (modelo, determinista respecto a `ahora`): para cada alumno `pendiente`
+  sin `filled_at`, según los días desde `invited_at` → recordatorio a los **14, 21 y
+  25** (avance con **UPDATE condicional** `recordatorios_enviados < hito ... returning`
+  → envía solo si afectó fila, sin duplicar bajo concurrencia) y a los **≥30** marcar
+  el alumno **inactivo** (`for update`) + `Reminder_state.estado='inactivo'`. Audita.
+  Devuelve `{recordados, inactivados}`. **Auto-reparación:** al inicio,
+  `repararReminderStatesFaltantes` crea la fila que falte a cualquier `Student`
+  (`invited_at=created_at`; `completado` si ya tenía `filled_at`), con reintento ante
+  FK `23503` (carrera con el derecho al olvido) — cubre el primer despliegue y el gap
+  de atomicidad de T36. Tests en `recordatorios.test.ts` (hitos/no-duplicación) y
+  `reparar-reminder.test.ts`.
+- [x] **T38 · Recordatorio anual:** a alumnos **activos + completados**, un email
+  anual de revisión de datos. Columna idempotente `last_annual_at` en
+  `Reminder_state` (`add column if not exists`). `procesarRecordatoriosAnuales` envía
+  cuando ha pasado ≥365 días desde `coalesce(last_annual_at, filled_at)`, con UPDATE
+  condicional (sin duplicar). **Hecho.** Tests en `recordatorio-anual.test.ts`.
+
+### Disparador
+- [x] **T39 · Endpoint de cron protegido:** `POST|GET /api/cron/recordatorios` que
+  valida `CRON_SECRET` (`Authorization: Bearer`/`X-Cron-Secret`; 401 si falta/
+  incorrecto con comparación en **tiempo constante**; sin secreto configurado → 503),
+  ejecuta el tick + el anual (`ahora=new Date()`) y responde el resumen. **Hecho.**
+  Documentado en `.env.example` (`CRON_SECRET`), `vercel.json` (cron diario 06:00 UTC)
+  y `DEPLOY.md` (§6: endpoint, Vercel Cron, migración `last_annual_at`, `pg_cron`).
+  Tests en `cron.test.ts` (503/401 puros + 200 con BD).
+
+> Orden sugerido: T35 → T36 → T37 → T38 → T39. **Fase 3 COMPLETA (2026-12-07).**
+> Fase 4 (chatbot con guardarraíles, auto-miniaturas) sin detallar aún.
+
 ## Decisiones de cierre de Fase 1 (revisión 2026-11-26)
 
 Documentadas a raíz de la auditoría `docs/revisiones/2026-11-26.md`:

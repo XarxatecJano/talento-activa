@@ -213,8 +213,12 @@ create table if not exists "Reminder_state" (
     invited_at             timestamptz,
     recordatorios_enviados int         not null default 0,
     filled_at              timestamptz,
-    estado                 text        not null default 'pendiente' check (estado in ('pendiente', 'completado', 'inactivo'))
+    estado                 text        not null default 'pendiente' check (estado in ('pendiente', 'completado', 'inactivo')),
+    last_annual_at         timestamptz  -- último recordatorio anual enviado (Fase 3, T38)
 );
+
+-- Migración idempotente para bases ya existentes (añade la columna del anual).
+alter table "Reminder_state" add column if not exists last_annual_at timestamptz;
 
 -- -----------------------------------------------------------------------------
 -- Audit_log (trazabilidad de mutaciones; NUNCA guardar el hash de contraseña)
