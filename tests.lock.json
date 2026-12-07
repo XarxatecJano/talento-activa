@@ -208,6 +208,14 @@
     "tests/controller/reset-password.test.ts": {
       "sha256": "845dc11d781653d0e17d4bd57aba5aded522d40ebaec7f2a539e584922cd56c6",
       "lockedAt": "2026-12-07T12:08:08.327Z"
+    },
+    "tests/controller/storage.test.ts": {
+      "sha256": "177e066b717437d7dc0675745128333bae078c53b32debc2e2682634ad65c284",
+      "lockedAt": "2026-12-07T14:50:23.299Z"
+    },
+    "tests/controller/storage-upload.test.ts": {
+      "sha256": "7efdce5c74a4ba503892a2482c69509b98e81e84c99d3e38864cfc232e9bf1ee",
+      "lockedAt": "2026-12-07T14:50:23.300Z"
     }
   }
 }

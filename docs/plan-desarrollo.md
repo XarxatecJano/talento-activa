@@ -145,13 +145,32 @@ En cada conexión, de forma autónoma:
 > tests bloqueados. El frontend se prueba con vitest (jsdom) y/o E2E.
 
 ### Habilitadores
-- [ ] **T21 · Supabase Storage:** abstracción `Almacenamiento` (como
+- [x] **T21 · Supabase Storage:** abstracción `Almacenamiento` (como
   `EnviadorEmail`) + implementación Supabase; buckets para **foto de alumno, CV y
   miniatura de proyecto**; subida (URLs firmadas o proxy) y borrado; guardar la URL
-  en la ficha/proyecto. Tests con doble de almacenamiento.
-- [ ] **T22 · Email real (Resend):** implementación real detrás de `EnviadorEmail`
+  en la ficha/proyecto. Tests con doble de almacenamiento. **Hecho:**
+  `src/controller/storage.ts` (interfaz `Almacenamiento`, `TipoArchivo`,
+  `validarArchivo` — whitelist content-type + límites 5/10 MB, doble en memoria
+  `crearAlmacenamientoMemoria`, `generarPath`/`pathDesdeUrl`/`pathBorrableSeguro`)
+  y `storage-supabase.ts` (impl REST Supabase vía `fetch` + raíz de composición
+  `crearAlmacenamiento()`, memoria si faltan env vars). **Subida por proxy**: el
+  backend recibe multipart y reenvía a Storage; nunca expone claves al cliente.
+  Endpoints `POST /api/alumnos/me/foto|cv` y `.../proyectos/:id/miniatura`
+  (ALUMNO dueño + email verificado), que reutilizan `actualizarFicha`/
+  `actualizarProyecto` (auditan) y aplican `bodyLimit`. **Seguridad (revisión
+  2026-12-07):** el path incrusta el id del dueño (`<bucket>/<ownerId>/<uuid>.ext`)
+  y el borrado al reemplazar pasa por `pathBorrableSeguro` (solo objetos del propio
+  actor) → cierra IDOR de borrado cruzado; `bodyLimit` 11 MB evita DoS de memoria.
+  Tests en `tests/controller/storage.test.ts` (puros) y `storage-upload.test.ts`
+  (endpoint, requieren BD), **bloqueados**.
+- [x] **T22 · Email real (Resend):** implementación real detrás de `EnviadorEmail`
   (hoy *noop*), configurada por entorno (API key en `.env`/`.env.local`), para que
   la **verificación** envíe de verdad en producción. En test/dev se usa el doble.
+  **Hecho:** `src/controller/email-resend.ts` — `crearEnviador()` (raíz de
+  composición) devuelve un enviador que manda vía la API REST de Resend (`fetch`,
+  sin dependencias) cuando están `RESEND_API_KEY`+`RESEND_FROM`+`APP_URL`, y el
+  `enviadorNoop` en otro caso. Cubre verificación y reseteo de contraseña con
+  plantilla HTML de marca (navy/magenta). `.env.example` documenta las variables.
 
 ### Escaparate (lectura; solo SOCIO)
 - [x] **T23 · Privacidad por campo:** define la forma de `Student.privacy`

@@ -159,11 +159,48 @@ function parsearCambiosProyecto(body: unknown): CambiosProyecto | null {
   }
   return Object.keys(cambios).length > 0 ? cambios : null;
 }
+import { bodyLimit } from 'hono/body-limit';
 import { enviadorNoop, type EnviadorEmail } from './email.js';
+import {
+  validarArchivo,
+  pathBorrableSeguro,
+  crearAlmacenamientoMemoria,
+  type Almacenamiento,
+  type ArchivoSubir,
+  type TipoArchivo,
+} from './storage.js';
+
+/**
+ * Tope de cuerpo para las subidas (multipart): el mayor límite por tipo (CV,
+ * 10 MB) más margen para el boundary multipart (~1 MB). Corta la petición ANTES
+ * de bufferizar el cuerpo (DoS de memoria); `validarArchivo` aplica después el
+ * límite exacto por tipo. 413 si se supera.
+ */
+const LIMITE_CUERPO_SUBIDA = 11 * 1024 * 1024;
+const limiteSubida = bodyLimit({
+  maxSize: LIMITE_CUERPO_SUBIDA,
+  onError: (c) => c.json({ error: 'Archivo demasiado grande' }, 413),
+});
 
 export interface OpcionesApp {
   /** Enviador de email transaccional. Por defecto, un no-op. */
   enviador?: EnviadorEmail;
+  /** Almacenamiento de archivos (foto/CV/miniatura). Por defecto, en memoria. */
+  almacenamiento?: Almacenamiento;
+}
+
+/**
+ * Lee el campo `archivo` de un cuerpo multipart y lo normaliza a `ArchivoSubir`.
+ * Devuelve `null` si no hay un fichero válido (el controlador responde 400).
+ */
+async function leerArchivoSubido(c: {
+  req: { parseBody: () => Promise<Record<string, unknown>> };
+}): Promise<ArchivoSubir | null> {
+  const body = await c.req.parseBody().catch(() => null);
+  const f = body?.['archivo'];
+  if (!(f instanceof File)) return null;
+  const datos = new Uint8Array(await f.arrayBuffer());
+  return { nombre: f.name, contentType: f.type, datos };
 }
 
 /**
@@ -172,6 +209,7 @@ export interface OpcionesApp {
  */
 export function crearApp(sql: Sql, opciones: OpcionesApp = {}): Hono<AppEnv> {
   const enviador = opciones.enviador ?? enviadorNoop;
+  const almacenamiento = opciones.almacenamiento ?? crearAlmacenamientoMemoria();
   const app = new Hono<AppEnv>();
 
   // Cabeceras de seguridad (defensa en profundidad) en TODAS las respuestas.
@@ -464,6 +502,62 @@ export function crearApp(sql: Sql, opciones: OpcionesApp = {}): Hono<AppEnv> {
     },
   );
 
+  // Subida por proxy de archivos de la ficha (foto, CV): el backend recibe los
+  // bytes (multipart) y los reenvía al almacenamiento, persistiendo la URL en la
+  // ficha vía `actualizarFicha` (que audita). Al reemplazar, borra el anterior
+  // del almacenamiento best-effort (deriva el path de la URL guardada).
+  const registrarSubidaFicha = (
+    ruta: string,
+    tipo: Extract<TipoArchivo, 'foto' | 'cv'>,
+    campo: 'foto_url' | 'cv_url',
+  ) => {
+    app.post(
+      ruta,
+      requiereAuth(sql),
+      requiereRol('ALUMNO'),
+      requiereEmailVerificado(sql),
+      limiteSubida,
+      async (c) => {
+        const actor = c.get('actor');
+        const archivo = await leerArchivoSubido(c);
+        if (!archivo) return c.json({ error: 'Datos no válidos' }, 400);
+        try {
+          validarArchivo(tipo, archivo.contentType, archivo.datos.length);
+        } catch (err) {
+          if (err instanceof DatosInvalidosError) return c.json({ error: err.message }, 400);
+          throw err;
+        }
+        // La ficha debe existir antes de subir (evita archivos huérfanos).
+        const previa = await obtenerFichaPorUserId(sql, actor.id);
+        if (!previa) return c.json({ error: 'Ficha no encontrada' }, 404);
+
+        const { url, path } = await almacenamiento.subir(tipo, actor.id, archivo);
+        const ficha = await actualizarFicha(sql, actor.id, { [campo]: url }, actor.id);
+        if (!ficha) {
+          // Carrera: la ficha desapareció tras subir. Borra el objeto huérfano
+          // recién subido (seguro: está bajo el prefijo del actor).
+          await almacenamiento.borrar(path).catch(() => {});
+          return c.json({ error: 'Ficha no encontrada' }, 404);
+        }
+
+        // Borrado best-effort del anterior, SOLO si es un objeto propio del actor
+        // (cierra el IDOR de borrado cruzado): ver `pathBorrableSeguro`.
+        const pathPrevio = pathBorrableSeguro(previa[campo], actor.id, tipo);
+        if (pathPrevio) {
+          try {
+            await almacenamiento.borrar(pathPrevio);
+          } catch {
+            /* borrado best-effort: un fallo no invalida la subida nueva */
+          }
+        }
+        return c.json({ [campo]: ficha[campo] });
+      },
+    );
+  };
+
+  registrarSubidaFicha('/api/alumnos/me/foto', 'foto', 'foto_url');
+  registrarSubidaFicha('/api/alumnos/me/cv', 'cv', 'cv_url');
+
   // Consentimiento explícito del alumno para publicar sus datos (RGPD).
   app.post(
     '/api/alumnos/me/consentimiento',
@@ -587,6 +681,56 @@ export function crearApp(sql: Sql, opciones: OpcionesApp = {}): Hono<AppEnv> {
       const borrado = await borrarProyecto(sql, actor.id, c.req.param('id'), actor.id);
       if (!borrado) return c.json({ error: 'No encontrado' }, 404);
       return c.body(null, 204);
+    },
+  );
+
+  // Subida por proxy de la miniatura de un proyecto propio. 404 si el proyecto no
+  // es del alumno (o no existe). Persiste `thumbnail_url` vía `actualizarProyecto`
+  // (que audita) y borra la miniatura anterior best-effort.
+  app.post(
+    '/api/alumnos/me/proyectos/:id/miniatura',
+    requiereAuth(sql),
+    requiereRol('ALUMNO'),
+    requiereEmailVerificado(sql),
+    uuidParam(),
+    limiteSubida,
+    async (c) => {
+      const actor = c.get('actor');
+      const projectId = c.req.param('id');
+      const archivo = await leerArchivoSubido(c);
+      if (!archivo) return c.json({ error: 'Datos no válidos' }, 400);
+      try {
+        validarArchivo('miniatura', archivo.contentType, archivo.datos.length);
+      } catch (err) {
+        if (err instanceof DatosInvalidosError) return c.json({ error: err.message }, 400);
+        throw err;
+      }
+      // El proyecto debe ser del alumno antes de subir (evita archivos huérfanos).
+      const previas = await sql<{ thumbnail_url: string | null }[]>`
+        select p.thumbnail_url from "Project" p
+        where p.id = ${projectId} and p.student_id = (select id from "Student" where user_id = ${actor.id})
+      `;
+      const previa = previas[0];
+      if (!previa) return c.json({ error: 'No encontrado' }, 404);
+
+      const { url, path } = await almacenamiento.subir('miniatura', actor.id, archivo);
+      const proyecto = await actualizarProyecto(sql, actor.id, projectId, { thumbnail_url: url }, actor.id);
+      if (!proyecto) {
+        // Carrera: el proyecto desapareció tras subir. Borra el objeto huérfano.
+        await almacenamiento.borrar(path).catch(() => {});
+        return c.json({ error: 'No encontrado' }, 404);
+      }
+
+      // Borrado best-effort del anterior, SOLO si es un objeto propio del actor.
+      const pathPrevio = pathBorrableSeguro(previa.thumbnail_url, actor.id, 'miniatura');
+      if (pathPrevio) {
+        try {
+          await almacenamiento.borrar(pathPrevio);
+        } catch {
+          /* borrado best-effort */
+        }
+      }
+      return c.json({ thumbnail_url: proyecto.thumbnail_url });
     },
   );
 
