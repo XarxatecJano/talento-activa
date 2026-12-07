@@ -43,9 +43,14 @@ pooler**. Pasos:
    puede re-ejecutar). Crea todas las tablas (incluida la migración `User.company_id`),
    habilita RLS sin políticas e inserta los catálogos de skills/idiomas.
 
-> Opcional (futuro): si se activan fotos/CVs/miniaturas, haría falta además
-> crear buckets en **Supabase Storage** y sus claves. Hoy no se usa (las URLs de
-> imágenes/CV se guardan a mano), así que no es necesario para desplegar.
+> **Supabase Storage (fotos/CVs/miniaturas, Fase 2 · T21):** la subida de ficheros
+> ya está implementada (subida por proxy desde el backend). Para que funcione en
+> producción hay que crear **tres buckets públicos** en Supabase → Storage:
+> `fotos`, `cvs` y `miniaturas`; y definir en Vercel `SUPABASE_URL` y
+> `SUPABASE_SERVICE_ROLE_KEY` (Project Settings → API). **Si no se configuran**, el
+> almacenamiento cae a un doble **en memoria**: las subidas responden `200` pero los
+> ficheros no se persisten (las URLs devueltas no resuelven). El pegado manual de
+> URL en la ficha sigue funcionando sin Storage.
 
 ---
 
@@ -60,6 +65,8 @@ En Vercel → Project → **Settings → Environment Variables** (entorno *Produ
 | `RESEND_FROM` | No* | Remitente verificado, p. ej. `Xarxatec Activa <no-reply@tudominio.com>`. |
 | `APP_URL` | No* | URL pública de la app (p. ej. `https://tu-app.vercel.app`); se usa en el enlace de verificación. |
 | `CRON_SECRET` | No** | Secreto que protege `POST /api/cron/recordatorios` (cron de recordatorios, Fase 3). |
+| `SUPABASE_URL` | No*** | URL del proyecto Supabase (`https://<ref>.supabase.co`), para subir ficheros a Storage. |
+| `SUPABASE_SERVICE_ROLE_KEY` | No*** | Service role key (Settings → API). Da acceso de escritura a Storage desde el backend. |
 
 `NODE_ENV=production` lo pone Vercel automáticamente (activa la cookie `Secure`).
 
@@ -69,6 +76,10 @@ los 30 → anual) **no corre**. Genera uno con
 `node -e "console.log(require('crypto').randomBytes(32).toString('base64url'))"` y
 añádelo en Vercel. Vercel Cron añade automáticamente `Authorization: Bearer
 $CRON_SECRET` al invocar el schedule de `vercel.json` (ver sección 6).
+
+\*\*\* **Storage**: sin `SUPABASE_URL` + `SUPABASE_SERVICE_ROLE_KEY` (y los buckets
+`fotos`/`cvs`/`miniaturas`), las subidas de foto/CV/miniatura caen al doble en
+memoria (responden `200` pero no persisten). Ver el bloque de la sección 1.
 
 \* **Email**: si no defines las tres variables `RESEND_*`/`APP_URL`, el envío es un
 no-op: las cuentas se crean pero **no se envía la verificación**, y como las cuentas
