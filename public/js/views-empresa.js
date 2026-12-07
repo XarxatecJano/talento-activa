@@ -1,5 +1,5 @@
 import {
-  api, el, clear, avatar, toast, toastOk, toastErr, modal, empty,
+  api, el, clear, avatar, campo, toast, toastOk, toastErr, modal, empty,
   MODALIDADES, ESTADOS_LAB,
 } from './core.js';
 
@@ -147,6 +147,65 @@ export async function vistaEmpresasSocias(root, { onOpen }) {
     alumnos.forEach((a) => grid.append(studentCard(a, { onOpen })));
     cont.append(grid);
   } catch (err) { clear(cont); cont.append(empty('⚠️', 'Error', err.message)); }
+}
+
+/* ------------------------- Equipo de la empresa --------------------------- */
+// Un socio puede invitar a más personas de su empresa a consultar la plataforma.
+// El invitado nace sin verificar y recibe su email de verificación.
+const thEq = (t) => el('th', { text: t });
+const tdEq = (c) => el('td', {}, [c?.nodeType ? c : document.createTextNode(c == null ? '' : String(c))]);
+
+export async function vistaEquipo(root) {
+  clear(root);
+  root.append(el('div.page-head', {}, [
+    el('div', {}, [el('h1', { text: 'Equipo' }), el('p.sub', { text: 'Invita a más personas de tu empresa a consultar la plataforma.' })]),
+    el('button.btn.primary', { onclick: () => formInvitar(root) }, '+ Invitar usuario'),
+  ]));
+  const cont = el('div'); root.append(cont); cont.append(el('div.skeleton'));
+  try {
+    const socios = await api('/empresas/mi/usuarios');
+    clear(cont);
+    if (!socios.length) { cont.append(empty('👥', 'Sin usuarios', 'Invita al primer compañero de tu empresa.')); return; }
+    const tbody = el('tbody');
+    socios.forEach((u) => tbody.append(el('tr', {}, [
+      tdEq(el('strong', { text: u.email })),
+      tdEq(u.email_verified ? el('span.badge.ok', { text: 'Verificado' }) : el('span.badge.warn', { text: 'Pendiente' })),
+      tdEq(String(u.created_at).slice(0, 10)),
+    ])));
+    cont.append(el('div.table-wrap', {}, [el('table', {}, [
+      el('thead', {}, el('tr', {}, [thEq('Usuario'), thEq('Estado'), thEq('Alta')])),
+      tbody,
+    ])]));
+  } catch (err) {
+    clear(cont);
+    cont.append(empty('⚠️', 'No se pudo cargar el equipo', err.message));
+  }
+}
+
+function formInvitar(root) {
+  const email = el('input', { type: 'email', placeholder: 'persona@tuempresa.com' });
+  const pass = el('input', { type: 'text', value: 'Password1234' });
+  modal({
+    title: 'Invitar usuario a tu empresa',
+    body: el('div.stack', {}, [
+      el('p.muted', { text: 'Se creará un acceso de empresa (SOCIO) con estas credenciales. La persona deberá verificar su email antes de entrar.' }),
+      campo('Email de acceso', email),
+      campo('Contraseña inicial', pass, 'Compártela con la persona; podrá cambiarla más adelante.'),
+    ]),
+    actions: [{ label: 'Invitar', cls: 'primary', onClick: async () => {
+      // Devolver `true` mantiene el modal abierto (ver core.modal); `false`/undefined lo cierra.
+      if (!email.value.trim()) { toastErr('Indica un email'); return true; }
+      try {
+        await api('/empresas/mi/usuarios', { method: 'POST', body: { email: email.value.trim(), password: pass.value } });
+        toastOk('Usuario invitado');
+        vistaEquipo(root);
+        return false;
+      } catch (err) {
+        toastErr(err.status === 409 ? 'Ese email ya está registrado' : (err.message || 'No se pudo invitar'));
+        return true;
+      }
+    } }],
+  });
 }
 
 /* --------------------- Detalle del alumno (modal) ------------------------- */

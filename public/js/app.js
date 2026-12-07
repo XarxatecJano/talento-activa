@@ -3,7 +3,7 @@ import { vistaLogin, vistaVerificar } from './views-auth.js';
 import { vistaAdmin } from './views-admin.js';
 import { vistaAlumno } from './views-alumno.js';
 import {
-  vistaEscaparate, vistaBuscar, vistaBookmarks, vistaEmpresasSocias, abrirAlumno,
+  vistaEscaparate, vistaBuscar, vistaBookmarks, vistaEmpresasSocias, vistaEquipo, abrirAlumno,
 } from './views-empresa.js';
 
 const appRoot = document.getElementById('app');
@@ -11,7 +11,7 @@ const appRoot = document.getElementById('app');
 const NAV = {
   ADMIN: [['#/admin', 'Administración']],
   ALUMNO: [['#/perfil', 'Mi perfil']],
-  SOCIO: [['#/escaparate', 'Escaparate'], ['#/buscar', 'Buscar'], ['#/guardados', 'Guardados'], ['#/socias', 'Empresas socias']],
+  SOCIO: [['#/escaparate', 'Escaparate'], ['#/buscar', 'Buscar'], ['#/guardados', 'Guardados'], ['#/socias', 'Empresas socias'], ['#/equipo', 'Equipo']],
 };
 const HOME = { ADMIN: '#/admin', ALUMNO: '#/perfil', SOCIO: '#/escaparate' };
 
@@ -82,6 +82,7 @@ async function render() {
       '#/buscar': () => vistaBuscar(page, { onOpen }),
       '#/guardados': () => vistaBookmarks(page, { onOpen }),
       '#/socias': () => vistaEmpresasSocias(page, { onOpen }),
+      '#/equipo': () => vistaEquipo(page),
     };
     const activa = map[ruta] ? ruta : '#/escaparate';
     shell(page, activa);

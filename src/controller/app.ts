@@ -18,7 +18,7 @@ import {
   registrarConsentimiento,
 } from '../model/student.js';
 import type { CambiosFicha, EstadoStudent } from '../model/student.js';
-import { crearEmpresa, listarEmpresas, obtenerEmpresa, marcarSocia } from '../model/company.js';
+import { crearEmpresa, listarEmpresas, obtenerEmpresa, marcarSocia, invitarSocio, listarSociosDeEmpresa } from '../model/company.js';
 import {
   listarEscaparate,
   obtenerEdicionEscaparate,
@@ -740,6 +740,54 @@ export function crearApp(sql: Sql, opciones: OpcionesApp = {}): Hono<AppEnv> {
       throw err;
     }
   });
+
+  // --- Equipo de la empresa (un SOCIO amplía el equipo de SU empresa) ---------
+  // Un SOCIO verificado puede listar e invitar usuarios SOCIO adicionales a su
+  // propia empresa. La empresa se deriva SIEMPRE de la sesión, nunca del cliente,
+  // de modo que un socio no puede tocar el equipo de otra empresa. El invitado
+  // nace sin verificar y recibe su email de verificación (igual que el alta
+  // conjunta de empresa que hace el admin).
+  app.get(
+    '/api/empresas/mi/usuarios',
+    requiereAuth(sql),
+    requiereRol('SOCIO'),
+    requiereEmailVerificado(sql),
+    async (c) => {
+      const companyId = await obtenerEmpresaDeUsuario(sql, c.get('actor').id);
+      if (!companyId) return c.json({ error: 'Empresa no asociada' }, 409);
+      return c.json(await listarSociosDeEmpresa(sql, companyId));
+    },
+  );
+
+  app.post(
+    '/api/empresas/mi/usuarios',
+    requiereAuth(sql),
+    requiereRol('SOCIO'),
+    requiereEmailVerificado(sql),
+    async (c) => {
+      const actor = c.get('actor');
+      const companyId = await obtenerEmpresaDeUsuario(sql, actor.id);
+      if (!companyId) return c.json({ error: 'Empresa no asociada' }, 409);
+      const body = (await c.req.json().catch(() => null)) as { email?: unknown; password?: unknown } | null;
+      if (!body || typeof body.email !== 'string' || typeof body.password !== 'string') {
+        return c.json({ error: 'Datos no válidos' }, 400);
+      }
+      try {
+        const usuario = await invitarSocio(sql, { companyId, email: body.email, password: body.password }, actor.id);
+        try {
+          const { token } = await crearTokenVerificacion(sql, usuario.id);
+          await enviador.enviarVerificacion(usuario.email, token);
+        } catch {
+          /* el fallo de envío no invalida el alta */
+        }
+        return c.json({ usuario }, 201);
+      } catch (err) {
+        if (err instanceof EmailYaRegistradoError) return c.json({ error: err.message }, 409);
+        if (err instanceof DatosInvalidosError) return c.json({ error: err.message }, 400);
+        throw err;
+      }
+    },
+  );
 
   app.get('/api/empresas', requiereAuth(sql), requiereRol('ADMIN'), async (c) => {
     return c.json(await listarEmpresas(sql));

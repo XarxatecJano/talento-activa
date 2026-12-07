@@ -79,6 +79,56 @@ export async function listarEmpresas(sql: Sql): Promise<Company[]> {
   return sql<Company[]>`select ${PROYECCION(sql)} from "Company" order by nombre`;
 }
 
+/** Usuario SOCIO vinculado a una empresa (vista de gestión de equipo). */
+export interface SocioDeEmpresa {
+  id: string;
+  email: string;
+  email_verified: boolean;
+  created_at: string;
+}
+
+/**
+ * Invita un usuario SOCIO adicional a una empresa **ya existente**, fijando su
+ * `company_id` (1:N). Pensado para que un socio amplíe el equipo de su propia
+ * empresa; la autorización de "su propia empresa" se resuelve en el controlador,
+ * que deriva `companyId` de la sesión (nunca del cliente). Atómico; el INSERT del
+ * usuario queda auditado por `insertarUsuario`.
+ *
+ * @throws {DatosInvalidosError} email inválido o contraseña fuera de rango.
+ * @throws {EmailYaRegistradoError} email ya registrado.
+ */
+export async function invitarSocio(
+  sql: Sql,
+  datos: { companyId: string; email: string; password: string },
+  idActor: string | null,
+): Promise<UsuarioPublico> {
+  try {
+    const usuario = await sql.begin(async (tx) => {
+      const u = await insertarUsuario(
+        tx,
+        { email: datos.email, password: datos.password, rol: 'SOCIO' },
+        idActor,
+      );
+      await tx`update "User" set company_id = ${datos.companyId} where id = ${u.id}`;
+      return u;
+    });
+    return usuario as UsuarioPublico;
+  } catch (err) {
+    if (esUnicidad(err)) throw new EmailYaRegistradoError();
+    throw err;
+  }
+}
+
+/** Lista los usuarios SOCIO vinculados a una empresa (gestión de equipo). */
+export async function listarSociosDeEmpresa(sql: Sql, companyId: string): Promise<SocioDeEmpresa[]> {
+  return sql<SocioDeEmpresa[]>`
+    select id, email, email_verified, created_at
+    from "User"
+    where company_id = ${companyId} and rol = 'SOCIO'
+    order by created_at
+  `;
+}
+
 /** Obtiene una empresa por id, o `null`. */
 export async function obtenerEmpresa(sql: Sql, id: string): Promise<Company | null> {
   const filas = await sql<Company[]>`select ${PROYECCION(sql)} from "Company" where id = ${id}`;

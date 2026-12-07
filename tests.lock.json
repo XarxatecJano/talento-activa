@@ -192,6 +192,10 @@
     "tests/controller/security-headers.test.ts": {
       "sha256": "4e741d6d08f9f2ea45aea16307e2f3a335cb3a84ad474c942c0a3b31f17c3525",
       "lockedAt": "2026-12-04T08:09:25.170Z"
+    },
+    "tests/controller/socios-equipo.test.ts": {
+      "sha256": "5cf298c44c420c9615be464bd89ea2df14a92a8f553b2cd591502084864a8112",
+      "lockedAt": "2026-12-07T11:33:37.602Z"
     }
   }
 }
