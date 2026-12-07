@@ -1,16 +1,16 @@
 import { api, el, campo, toastErr, toastOk, cargarSesion } from './core.js';
 
+// Trama de triángulos tenue (lenguaje editorial "Gauss") con el acento magenta de marca.
 const MESH = `<svg class="mesh" viewBox="0 0 400 400" preserveAspectRatio="xMidYMid slice" xmlns="http://www.w3.org/2000/svg">
-  <defs><radialGradient id="g" cx="20%" cy="15%"><stop offset="0%" stop-color="#11a39b" stop-opacity=".5"/><stop offset="100%" stop-color="#11a39b" stop-opacity="0"/></radialGradient></defs>
+  <defs><radialGradient id="g" cx="18%" cy="12%"><stop offset="0%" stop-color="#e0004d" stop-opacity=".32"/><stop offset="100%" stop-color="#e0004d" stop-opacity="0"/></radialGradient></defs>
   <rect width="400" height="400" fill="url(#g)"/>
-  ${Array.from({ length: 26 }, () => {
-    const x = Math.round(Math.random() * 400), y = Math.round(Math.random() * 400);
-    return `<circle cx="${x}" cy="${y}" r="2.2" fill="#2bd9cd" opacity=".55"/>`;
+  ${Array.from({ length: 11 }, (_, i) => {
+    const x = (i * 83) % 400, y = (i * 137) % 400, s = 26 + (i % 4) * 11;
+    return `<path d="M${x} ${y + s} L${x + s / 2} ${y} L${x + s} ${y + s} Z" fill="none" stroke="#ffffff" stroke-opacity=".12" stroke-width="1"/>`;
   }).join('')}
-  ${Array.from({ length: 18 }, () => {
-    const x1 = Math.round(Math.random() * 400), y1 = Math.round(Math.random() * 400);
-    const x2 = x1 + Math.round((Math.random() - .5) * 120), y2 = y1 + Math.round((Math.random() - .5) * 120);
-    return `<line x1="${x1}" y1="${y1}" x2="${x2}" y2="${y2}" stroke="#2bd9cd" stroke-width="1" opacity=".18"/>`;
+  ${Array.from({ length: 22 }, (_, i) => {
+    const x = (i * 71 + 30) % 400, y = (i * 113 + 50) % 400;
+    return `<circle cx="${x}" cy="${y}" r="1.8" fill="#ffffff" opacity=".2"/>`;
   }).join('')}
 </svg>`;
 
@@ -42,9 +42,9 @@ export function vistaLogin(onLogin) {
   return el('div.auth-wrap', {}, [
     el('div.auth-hero', { html: MESH }, [
       el('div.content', {}, [
-        el('a.brand', { href: '#', style: 'font-size:1.2rem' }, [logo(), el('span', {}, [el('b', { text: 'Xarxatec' }), el('span', { text: 'Activa' })])]),
+        el('a.brand', { href: '#', 'aria-label': 'Xarxatec Activa' }, [logo(true)]),
         el('div', { style: 'margin-top:auto' }, [
-          el('span.pill', {}, '🎓 Talento IT que completó la formación'),
+          el('span.pill', {}, 'Talento IT formado'),
           el('h1', { text: 'El talento que buscas, ya formado.' }),
           el('p', { text: 'Explora los perfiles de quienes completaron con éxito la reconversión a IT de Xarxatec Activa. Proyectos reales, skills verificadas y contacto directo.' }),
         ]),
@@ -52,6 +52,7 @@ export function vistaLogin(onLogin) {
     ]),
     el('div.auth-form-side', {}, [
       el('div.auth-card.card.pad-lg', {}, [
+        el('img.brandmark', { src: '/assets/logo-xarxatec.png', alt: 'Xarxatec Activa' }),
         el('h2', { text: 'Acceso a la plataforma' }),
         el('p.muted', { text: 'Introduce tus credenciales. El acceso es solo por invitación.' }),
         form,
@@ -61,8 +62,8 @@ export function vistaLogin(onLogin) {
   ]);
 }
 
-function logo() {
-  return el('span.logo', { html: '<svg viewBox="0 0 24 24" fill="none"><circle cx="5" cy="6" r="2.4" fill="white"/><circle cx="19" cy="7" r="2.4" fill="white"/><circle cx="12" cy="18" r="2.4" fill="white"/><path d="M6.8 7 10.5 16M17.4 8.4 13 16M7 6.6h10" stroke="white" stroke-width="1.4"/></svg>' });
+function logo(inverso) {
+  return el(`img.brandmark${inverso ? '.inv' : ''}`, { src: '/assets/logo-xarxatec.png', alt: 'Xarxatec Activa' });
 }
 
 // Página de verificación de email: token por querystring (?verify=TOKEN) o manual.

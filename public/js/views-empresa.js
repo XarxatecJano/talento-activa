@@ -166,7 +166,7 @@ export async function abrirAlumno(id) {
   if (a.cv_url) fila('CV', el('a', { href: a.cv_url, target: '_blank', text: 'Descargar CV ↗' }));
 
   const contacto = a.email
-    ? el('div.card', { style: 'background:var(--brand-tint);border-color:#bfe8e4' }, [
+    ? el('div.card', { style: 'background:var(--accent-tint);border-color:#f6c3d4' }, [
         el('div.row.spread', {}, [el('div', {}, [el('strong', { text: 'Contacto' }), el('div.muted', { text: a.email })]),
           el('a.btn.accent', { href: `mailto:${a.email}?subject=Oportunidad para ti (Xarxatec Activa)` }, '✉️ Escribir')]),
       ])

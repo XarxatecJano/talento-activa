@@ -16,7 +16,7 @@ const NAV = {
 const HOME = { ADMIN: '#/admin', ALUMNO: '#/perfil', SOCIO: '#/escaparate' };
 
 function logo() {
-  return el('span.logo', { html: '<svg viewBox="0 0 24 24" fill="none"><circle cx="5" cy="6" r="2.4" fill="white"/><circle cx="19" cy="7" r="2.4" fill="white"/><circle cx="12" cy="18" r="2.4" fill="white"/><path d="M6.8 7 10.5 16M17.4 8.4 13 16M7 6.6h10" stroke="white" stroke-width="1.4"/></svg>' });
+  return el('img.brandmark.inv', { src: '/assets/logo-xarxatec.png', alt: 'Xarxatec Activa' });
 }
 
 function shell(contenido, ruta) {
@@ -32,7 +32,7 @@ function shell(contenido, ruta) {
 
   appRoot.append(
     el('header.topbar', {}, [
-      el('a.brand', { href: HOME[me.rol] }, [logo(), el('span', {}, [el('b', { text: 'Xarxatec' }), el('span', { text: 'Activa' })])]),
+      el('a.brand', { href: HOME[me.rol], 'aria-label': 'Xarxatec Activa' }, [logo()]),
       nav,
       el('div.right', {}, [
         el('div.who', {}, [el('div', { style: 'text-align:right' }, [el('div', { style: 'font-weight:600;font-size:.88rem', text: me.email }), el('div.role', { text: roleLabel })]), avatar(me.email)]),
