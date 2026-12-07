@@ -268,16 +268,36 @@ En cada conexión, de forma autónoma:
   BD) y `tests/controller/empleo.test.ts` (permisos + asignar/quitar + validación
   + enforcement, requieren BD).
 
-### Frontend (VanillaJS + TypeScript) — en paralelo
-- [ ] **T30 · Andamiaje frontend:** bundler (vite), estructura en `src/view/`,
-  build y servir estáticos (dev server + producción desde Hono). Primer render.
-- [ ] **T31 · UI de autenticación:** login/logout y estado de sesión (`/api/me`).
-- [ ] **T32 · UI de la ficha del alumno:** editar ficha, estado, consentimiento,
-  proyectos, skills/idiomas y subidas (foto/CV/miniatura).
-- [ ] **T33 · UI de empresa (escaparate):** cards por edición, búsqueda/filtro,
-  ficha de alumno, bookmarks y contacto.
-- [ ] **T34 · UI de administración:** ediciones, alta de alumnos y empresas,
-  marcado de socia, estados.
+### Frontend (VanillaJS) — en paralelo
+> **Desviación de diseño (acordada en desarrollo):** el frontend se implementó en
+> **JS plano (módulos ES servidos estáticos desde `public/`), sin vite ni un paso
+> de compilación TypeScript**. La SPA usa enrutado por hash, `public/js/core.js`
+> (cliente API + helpers DOM) y una vista por rol (`views-auth/alumno/empresa/
+> admin.js`). Hono sirve `public/` tras las rutas `/api/*` (`src/server.ts`); en
+> Vercel los estáticos van por CDN. Se mantiene así por simplicidad; T30 queda
+> cubierto por esta estructura (sin bundler).
+
+- [x] **T30 · Andamiaje frontend:** estructura en `public/` + `public/js/`, servir
+  estáticos desde Hono (dev y prod) con enrutado por hash. Primer render. **Hecho**
+  (como JS plano sin vite, ver desviación arriba).
+- [x] **T31 · UI de autenticación:** login/logout y estado de sesión (`/api/me`).
+  **Hecho:** `public/js/views-auth.js` — login, verificación, olvido/reset de
+  contraseña y cambio obligatorio en el primer acceso; `core.js` resuelve la sesión
+  vía `/api/me`.
+- [x] **T32 · UI de la ficha del alumno:** editar ficha, estado, consentimiento,
+  proyectos, skills/idiomas y subidas (foto/CV/miniatura). **Hecho:**
+  `public/js/views-alumno.js` con pestañas ficha/proyectos/skills-idiomas/privacidad/
+  cuenta, consentimiento RGPD, estado activo/inactivo y derecho al olvido. **Subidas
+  (2026-12-07):** `apiUpload` (multipart) en `core.js` + botones de subida de foto y
+  CV en la ficha y de miniatura al editar un proyecto, cableados a los endpoints T21
+  (`/api/alumnos/me/foto|cv`, `.../proyectos/:id/miniatura`); conviven con el pegado
+  manual de URL.
+- [x] **T33 · UI de empresa (escaparate):** cards por edición, búsqueda/filtro,
+  ficha de alumno, bookmarks y contacto. **Hecho:** `public/js/views-empresa.js`
+  (escaparate por edición, búsqueda/filtro, guardados/bookmarks, empresas socias,
+  equipo) + contacto por revelación de email.
+- [x] **T34 · UI de administración:** ediciones, alta de alumnos y empresas,
+  marcado de socia, estados. **Hecho:** `public/js/views-admin.js`.
 
 > Orden sugerido: T21/T22 (habilitadores) → T23 → T24/T25/T26/T27 → T28/T29. El
 > frontend (T30→T34) avanza en paralelo según haya endpoints; T30 primero.

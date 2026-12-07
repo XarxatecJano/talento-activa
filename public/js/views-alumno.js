@@ -1,9 +1,38 @@
 import {
-  api, el, clear, campo, avatar, toastOk, toastErr, confirmar, modal, empty, store,
+  api, apiUpload, el, clear, campo, avatar, toastOk, toastErr, confirmar, modal, empty, store,
   MODALIDADES, ESTADOS_LAB,
 } from './core.js';
 
 const NIVELES = { skills: ['basico', 'medio', 'avanzado'], idiomas: ['A1', 'A2', 'B1', 'B2', 'C1', 'C2', 'nativo'] };
+
+// Tipos MIME aceptados por los endpoints de subida (T21): deben casar con la
+// whitelist del backend (imágenes png/jpeg/webp, CV pdf).
+const ACCEPT_IMG = 'image/png,image/jpeg,image/webp';
+const ACCEPT_PDF = 'application/pdf';
+
+/**
+ * Botón de subida de fichero. Al elegir uno lo sube por multipart al `path` de
+ * T21 y llama a `onSubido(url)` con la URL devuelta. La subida persiste en el
+ * servidor de forma inmediata (independiente del botón «Guardar»).
+ */
+function botonSubida(texto, accept, path, onSubido) {
+  const input = el('input', { type: 'file', accept, style: 'display:none' });
+  const btn = el('button.btn.ghost.sm', { type: 'button', onclick: () => input.click() }, texto);
+  input.addEventListener('change', async () => {
+    const file = input.files && input.files[0];
+    if (!file) return;
+    btn.disabled = true;
+    const original = btn.textContent;
+    btn.textContent = 'Subiendo…';
+    try {
+      const url = Object.values(await apiUpload(path, file))[0];
+      onSubido(url);
+      toastOk('Archivo subido');
+    } catch (err) { toastErr(err.message); }
+    finally { btn.disabled = false; btn.textContent = original; input.value = ''; }
+  });
+  return el('span.row', { style: 'gap:6px;align-items:center' }, [btn, input]);
+}
 // Campos ocultables de cara a las empresas (privacy[campo] === false los oculta).
 const CAMPOS_PRIV = [
   ['foto_url', 'Foto'], ['bio', 'Biografía'], ['ubicacion', 'Ubicación'],
@@ -91,14 +120,26 @@ function tabFicha(panel) {
     catch (err) { toastErr(err.message); }
   }
 
+  // El avatar se reemplaza en sitio al subir una foto nueva (preview inmediato).
+  let avatarNode = avatar(f.nombre, f.foto_url, 'lg');
+  const head = el('div.profile-head', {}, [avatarNode, el('div', {}, [el('h3', { text: f.nombre || 'Sin nombre' }), el('small', { text: 'Edita tus datos y pulsa guardar.' })])]);
+  const subirFoto = botonSubida('⬆ Subir foto', ACCEPT_IMG, '/alumnos/me/foto', (url) => {
+    foto.value = url; ficha.foto_url = url;
+    const nuevo = avatar(f.nombre, url, 'lg');
+    head.replaceChild(nuevo, avatarNode); avatarNode = nuevo;
+  });
+  const subirCv = botonSubida('⬆ Subir CV (PDF)', ACCEPT_PDF, '/alumnos/me/cv', (url) => { cv.value = url; ficha.cv_url = url; });
+
   panel.append(el('div.card.pad-lg.stack', {}, [
-    el('div.profile-head', {}, [avatar(f.nombre, f.foto_url, 'lg'), el('div', {}, [el('h3', { text: f.nombre || 'Sin nombre' }), el('small', { text: 'Edita tus datos y pulsa guardar.' })])]),
+    head,
     campo('Nombre', nombre),
     campo('Biografía', bio, 'Un par de líneas sobre ti y tu nuevo perfil IT.'),
-    el('div.grid-2', {}, [campo('Ubicación', ubicacion), campo('Foto (URL)', foto)]),
+    el('div.grid-2', {}, [campo('Ubicación', ubicacion), campo('Foto (URL)', foto, 'Pega una URL o súbela desde tu equipo.')]),
+    el('div.row', {}, [subirFoto]),
     el('div.grid-2', {}, [campo('Modalidad preferida', modalidad), campo('Situación laboral', lab)]),
     el('div.grid-2', {}, [campo('LinkedIn', linkedin), campo('GitHub', github)]),
-    campo('CV (URL)', cv),
+    campo('CV (URL)', cv, 'Pega una URL o sube el PDF desde tu equipo.'),
+    el('div.row', {}, [subirCv]),
     el('label.check', {}, [traslado, 'Dispuesto a trasladarme por trabajo']),
     el('div.row', {}, [el('button.btn.primary', { onclick: guardar }, 'Guardar cambios')]),
   ]));
@@ -115,6 +156,7 @@ async function tabProyectos(panel) {
     if (!proys.length) { cont.append(empty('💡', 'Aún no has añadido proyectos', 'Muestra lo que sabes hacer.')); return; }
     for (const p of proys) {
       cont.append(el('div.card.stack', {}, [
+        p.thumbnail_url ? el('img.thumb', { src: p.thumbnail_url, alt: p.titulo, loading: 'lazy', style: 'width:100%;height:120px;object-fit:cover;border-radius:8px' }) : null,
         el('div.row.spread', {}, [el('strong', { text: p.titulo }), el('div.row', {}, [
           el('button.icon-btn', { title: 'Editar', onclick: () => formProyecto(panel, p) }, '✎'),
           el('button.icon-btn', { title: 'Borrar', onclick: async () => { if (await confirmar('Borrar proyecto', `¿Borrar “${p.titulo}”?`, { peligro: true, ok: 'Borrar' })) { await api(`/alumnos/me/proyectos/${p.id}`, { method: 'DELETE' }); tabProyectos(panel); } } }, '🗑'),
@@ -130,9 +172,23 @@ function formProyecto(panel, p) {
   const titulo = el('input', { value: p?.titulo || '' });
   const url = el('input', { value: p?.url || '', placeholder: 'https://…' });
   const desc = el('textarea', { value: p?.descripcion || '' });
+
+  // La miniatura se sube a un proyecto YA existente (el endpoint exige :id). En
+  // un proyecto nuevo, el bloque invita a guardar primero.
+  let miniBloque;
+  if (p) {
+    let preview = el('img', { src: p.thumbnail_url || '', alt: '', style: `width:100%;height:110px;object-fit:cover;border-radius:8px;${p.thumbnail_url ? '' : 'display:none'}` });
+    const subir = botonSubida('⬆ Subir miniatura', ACCEPT_IMG, `/alumnos/me/proyectos/${p.id}/miniatura`, (u) => {
+      p.thumbnail_url = u; preview.src = u; preview.style.display = '';
+    });
+    miniBloque = el('div.stack', {}, [el('label.lbl', { text: 'Miniatura' }), preview, el('div.row', {}, [subir])]);
+  } else {
+    miniBloque = el('small.muted', { text: 'Guarda el proyecto para poder subirle una miniatura.' });
+  }
+
   modal({
     title: p ? 'Editar proyecto' : 'Nuevo proyecto',
-    body: el('div.stack', {}, [campo('Título', titulo), campo('URL', url), campo('Descripción', desc)]),
+    body: el('div.stack', {}, [campo('Título', titulo), campo('URL', url), campo('Descripción', desc), miniBloque]),
     actions: [
       { label: 'Cancelar', cls: 'ghost' },
       { label: 'Guardar', cls: 'primary', onClick: async () => {
