@@ -158,6 +158,16 @@ activos completados) lo dispara un endpoint protegido que conviene ejecutar **a 
   BD se creó antes de la Fase 3, re-ejecuta `docs/seed.sql` (es idempotente e incluye
   `alter table "Reminder_state" add column if not exists last_annual_at timestamptz;`)
   o corre solo ese `alter` en el SQL Editor.
+- **Alumnos legados y `filled_at`** (ALTO 2, revisión 2026-12-07): `Student.filled_at`
+  no se sellaba antes de la Fase 3, así que los alumnos que rellenaron su ficha antes
+  del despliegue lo tienen a `null`. **No** hace falta un backfill manual: la
+  auto-reparación del tick (`repararReminderStatesFaltantes`) crea su `Reminder_state`
+  ya como `completado` cuando detecta contenido de ficha (bio, CV, consentimiento,
+  etc.), con `filled_at = coalesce(filled_at, consent_at, created_at)`. Así el primer
+  tick **no** los inactiva ni les manda recordatorios de "completa tu ficha". Si aun
+  así prefieres un backfill explícito previo al primer tick, puedes correr:
+  `update "Student" set filled_at = coalesce(consent_at, created_at) where filled_at
+  is null and (bio is not null or cv_url is not null or consent_at is not null);`
 - **Alternativa sin Vercel Cron** (`pg_cron` en Supabase): programa una llamada HTTP
   con las extensiones `pg_cron` + `pg_net`:
   ```sql

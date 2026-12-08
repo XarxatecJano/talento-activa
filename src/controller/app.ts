@@ -167,6 +167,7 @@ import { enviadorNoop, type EnviadorEmail } from './email.js';
 import {
   validarArchivo,
   pathBorrableSeguro,
+  barrerArchivos,
   crearAlmacenamientoMemoria,
   type Almacenamiento,
   type ArchivoSubir,
@@ -786,8 +787,11 @@ export function crearApp(sql: Sql, opciones: OpcionesApp = {}): Hono<AppEnv> {
     requiereEmailVerificado(sql),
     async (c) => {
       const actor = c.get('actor');
-      const borrado = await borrarAlumnoPorUserId(sql, actor.id, actor.id);
+      const { borrado, urls } = await borrarAlumnoPorUserId(sql, actor.id, actor.id);
       if (!borrado) return c.json({ error: 'Ficha no encontrada' }, 404);
+      // Limpieza best-effort del Storage (foto/CV/miniaturas): sin esto, los objetos
+      // en buckets públicos seguirían accesibles por su URL (RGPD, ALTO 1).
+      await barrerArchivos(almacenamiento, urls);
       return c.body(null, 204);
     },
   );
@@ -795,8 +799,9 @@ export function crearApp(sql: Sql, opciones: OpcionesApp = {}): Hono<AppEnv> {
   // Admin ejerce el borrado de un alumno (derecho al olvido).
   app.delete('/api/alumnos/:id', requiereAuth(sql), requiereRol('ADMIN'), uuidParam(), async (c) => {
     const actor = c.get('actor');
-    const borrado = await borrarAlumnoPorId(sql, c.req.param('id'), actor.id);
+    const { borrado, urls } = await borrarAlumnoPorId(sql, c.req.param('id'), actor.id);
     if (!borrado) return c.json({ error: 'No encontrado' }, 404);
+    await barrerArchivos(almacenamiento, urls);
     return c.body(null, 204);
   });
 

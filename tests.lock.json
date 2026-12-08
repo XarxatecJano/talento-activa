@@ -244,6 +244,22 @@
     "tests/controller/cron.test.ts": {
       "sha256": "212a4794ee23d3323d2141027b983330242838031269aeb99d046a9b9babed50",
       "lockedAt": "2026-12-07T15:54:43.451Z"
+    },
+    "tests/model/reparar-contenido.test.ts": {
+      "sha256": "71c18e85b0b4a1731ae34aa06d9571238263489f0d972435cfce676743590f7d",
+      "lockedAt": "2026-12-08T05:13:16.980Z"
+    },
+    "tests/model/reparar-legacy.test.ts": {
+      "sha256": "317afbbf61f3731dbf651e49217935e578e3f30c91bda7ed32b021c3b96550db",
+      "lockedAt": "2026-12-08T05:13:16.980Z"
+    },
+    "tests/controller/storage-barrido.test.ts": {
+      "sha256": "3604340c239123a782b952265731a493915d654ca6b017da8ac5fedcb2b428d9",
+      "lockedAt": "2026-12-08T05:13:16.980Z"
+    },
+    "tests/controller/olvido-storage.test.ts": {
+      "sha256": "86a42a2c71df421a08e24edc6386ddb8df0ad1cef50c2ed728a262b3cc2ef546",
+      "lockedAt": "2026-12-08T05:13:16.980Z"
     }
   }
 }

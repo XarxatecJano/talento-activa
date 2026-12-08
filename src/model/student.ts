@@ -274,19 +274,40 @@ export function cambiarEstadoAlumno(
   return cambiarEstadoInterno(sql, 'id', studentId, estado, idActor);
 }
 
+/**
+ * Resultado del derecho al olvido. `borrado` indica si existía el alumno; `urls`
+ * reúne las URLs de sus archivos de Storage (foto, CV, miniaturas de proyectos) que
+ * el controlador debe limpiar **best-effort** tras el borrado en cascada de BD (ver
+ * `barrerArchivos`): en buckets públicos, un objeto no borrado seguiría accesible por
+ * su URL, un incumplimiento del derecho al olvido (ALTO 1, revisión 2026-12-07).
+ */
+export interface ResultadoOlvido {
+  borrado: boolean;
+  urls: string[];
+}
+
 async function borrarAlumnoInterno(
   sql: Sql,
   columna: 'id' | 'user_id',
   valor: string,
   idActor: string | null,
-): Promise<boolean> {
-  const borrado = await sql.begin(async (tx) => {
-    const previas = await tx<{ id: string; user_id: string; nombre: string; edition_id: string; estado: EstadoStudent }[]>`
-      select id, user_id, nombre, edition_id, estado from "Student"
+): Promise<ResultadoOlvido> {
+  const resultado = await sql.begin(async (tx) => {
+    const previas = await tx<{ id: string; user_id: string; nombre: string; edition_id: string; estado: EstadoStudent; foto_url: string | null; cv_url: string | null }[]>`
+      select id, user_id, nombre, edition_id, estado, foto_url, cv_url from "Student"
       where ${tx(columna)} = ${valor} for update
     `;
     const previa = previas[0];
-    if (!previa) return false;
+    if (!previa) return { borrado: false, urls: [] };
+
+    // Reúne las URLs de archivos a limpiar del Storage ANTES de borrar (snapshot
+    // atómico): foto y CV del alumno + miniaturas de sus proyectos.
+    const minis = await tx<{ thumbnail_url: string | null }[]>`
+      select thumbnail_url from "Project" where student_id = ${previa.id}
+    `;
+    const urls = [previa.foto_url, previa.cv_url, ...minis.map((m) => m.thumbnail_url)].filter(
+      (u): u is string => typeof u === 'string' && u.length > 0,
+    );
 
     // Audita el borrado (snapshot sin datos sensibles) antes de eliminar.
     await registrarAuditoria(tx, {
@@ -300,18 +321,18 @@ async function borrarAlumnoInterno(
     // Borrar el usuario arrastra en cascada Student y todos sus datos
     // (proyectos, skills, idiomas, bookmarks, Reminder_state, sesiones, tokens).
     await tx`delete from "User" where id = ${previa.user_id}`;
-    return true;
+    return { borrado: true, urls };
   });
-  return borrado as boolean;
+  return resultado as ResultadoOlvido;
 }
 
 /** Derecho al olvido: borra al alumno y todos sus datos por su user_id (uso: el propio alumno). */
-export function borrarAlumnoPorUserId(sql: Sql, userId: string, idActor: string | null): Promise<boolean> {
+export function borrarAlumnoPorUserId(sql: Sql, userId: string, idActor: string | null): Promise<ResultadoOlvido> {
   return borrarAlumnoInterno(sql, 'user_id', userId, idActor);
 }
 
 /** Derecho al olvido: borra al alumno y todos sus datos por su id de Student (uso: admin). */
-export function borrarAlumnoPorId(sql: Sql, studentId: string, idActor: string | null): Promise<boolean> {
+export function borrarAlumnoPorId(sql: Sql, studentId: string, idActor: string | null): Promise<ResultadoOlvido> {
   return borrarAlumnoInterno(sql, 'id', studentId, idActor);
 }
 
