@@ -2,7 +2,7 @@ import { Hono } from 'hono';
 import type { Context } from 'hono';
 import type { Sql } from 'postgres';
 import { autenticar } from './auth.js';
-import { crearSesion, eliminarSesionPorToken } from '../model/session.js';
+import { crearSesion, eliminarSesionPorToken, hashToken } from '../model/session.js';
 import { obtenerUsuarioPublico, crearUsuario, cambiarPassword, esRol } from '../model/user.js';
 import { crearTokenVerificacion, verificarEmail, prepararReenvioVerificacion } from '../model/email_verification.js';
 import { crearSolicitudReset, restablecerPassword } from '../model/password_reset.js';
@@ -415,7 +415,12 @@ export function crearApp(sql: Sql, opciones: OpcionesApp = {}): Hono<AppEnv> {
       return c.json({ error: 'Datos no válidos' }, 400);
     }
     try {
-      const r = await cambiarPassword(sql, actor.id, body.actual, body.nueva);
+      // Conserva la sesión actual (el titular no se desconecta de su dispositivo)
+      // y cierra las demás como medida de seguridad.
+      const tokenActual = leerTokenCookie(c.req.header('Cookie'));
+      const r = await cambiarPassword(sql, actor.id, body.actual, body.nueva, {
+        conservarTokenHash: tokenActual ? hashToken(tokenActual) : undefined,
+      });
       if (r === 'credencial-invalida') return c.json({ error: 'La contraseña actual no es correcta' }, 401);
       return c.json({ ok: true }, 200);
     } catch (err) {

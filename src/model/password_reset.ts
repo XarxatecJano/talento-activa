@@ -77,6 +77,10 @@ export async function restablecerPassword(
     await tx`
       update "User" set password_hash = ${nuevoHash}, must_change_password = false where id = ${fila.user_id}
     `;
+    // Cuenta posiblemente comprometida: cierra TODAS las sesiones abiertas del
+    // usuario (el flujo de reset no tiene "sesión actual" que preservar). El
+    // borrado de sesiones es plomería de auth y no se audita (decisión 2026-11-26).
+    await tx`delete from "Session" where user_id = ${fila.user_id}`;
     await registrarAuditoria(tx, {
       idUsuario: fila.user_id,
       tabla: 'User',

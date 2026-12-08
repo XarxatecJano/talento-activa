@@ -151,10 +151,26 @@ export async function crearUsuario(
 
 export type ResultadoCambioPassword = 'ok' | 'credencial-invalida';
 
+export interface OpcionesCambioPassword {
+  /**
+   * SHA-256 (hex) del token de la sesión actual a conservar. Al cambiar la
+   * contraseña se cierran las demás sesiones del usuario (estándar ante cuenta
+   * comprometida); si se indica, la sesión cuyo hash coincide se mantiene viva
+   * para no desconectar al titular de su propio dispositivo. Si se omite, se
+   * cierran TODAS las sesiones.
+   */
+  conservarTokenHash?: string;
+}
+
 /**
  * Cambia la contraseña del propio usuario: verifica la contraseña `actual`, valida
  * la longitud de la `nueva`, la hashea (Argon2id) y limpia `must_change_password`.
  * Audita el cambio SIN registrar jamás el hash (invariante de seguridad).
+ *
+ * Como efecto de seguridad, invalida las sesiones abiertas del usuario en la misma
+ * transacción (ver `OpcionesCambioPassword.conservarTokenHash` para preservar la
+ * sesión actual). El borrado de sesiones es plomería de autenticación y, como el
+ * resto de operaciones sobre `Session`, no se audita (ver decisión 2026-11-26).
  *
  * @returns `'ok'` si se cambió; `'credencial-invalida'` si el usuario no existe o
  *          la contraseña actual no coincide (mismo resultado para no filtrar cuál).
@@ -165,6 +181,7 @@ export async function cambiarPassword(
   userId: string,
   actual: string,
   nueva: string,
+  opciones: OpcionesCambioPassword = {},
 ): Promise<ResultadoCambioPassword> {
   validarLongitudPassword(nueva); // falla rápido con datos no válidos (antes de tocar la BD)
   return await sql.begin(async (tx) => {
@@ -179,6 +196,16 @@ export async function cambiarPassword(
     await tx`
       update "User" set password_hash = ${nuevoHash}, must_change_password = false where id = ${userId}
     `;
+    // Cierra las sesiones abiertas (otras sesiones del atacante ante una cuenta
+    // comprometida). Conserva la actual si se pasó su hash.
+    if (opciones.conservarTokenHash) {
+      await tx`
+        delete from "Session"
+        where user_id = ${userId} and token_sha256 <> ${opciones.conservarTokenHash}
+      `;
+    } else {
+      await tx`delete from "Session" where user_id = ${userId}`;
+    }
     await registrarAuditoria(tx, {
       idUsuario: userId,
       tabla: 'User',

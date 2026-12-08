@@ -260,6 +260,14 @@
     "tests/controller/olvido-storage.test.ts": {
       "sha256": "86a42a2c71df421a08e24edc6386ddb8df0ad1cef50c2ed728a262b3cc2ef546",
       "lockedAt": "2026-12-08T05:13:16.980Z"
+    },
+    "tests/model/invalidar-sesiones.test.ts": {
+      "sha256": "6a9f00043cb34c8841296b5ccb3842ab184d6ce5495242c054dc5370b8acfe3e",
+      "lockedAt": "2026-12-08T20:11:39.339Z"
+    },
+    "tests/controller/password-sesiones.test.ts": {
+      "sha256": "034c4885828c4ffb35bc1714117c518ba27691dbd6f49a869871744d34757b13",
+      "lockedAt": "2026-12-08T20:11:39.339Z"
     }
   }
 }
