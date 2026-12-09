@@ -106,16 +106,41 @@ export const CAMPOS_CONTENIDO_FICHA = [
 ] as const;
 export type CampoContenidoFicha = (typeof CAMPOS_CONTENIDO_FICHA)[number];
 
+/**
+ * Campos de texto (columnas `text` de `Student`) de `CAMPOS_CONTENIDO_FICHA`: en ellos
+ * una cadena vacía o de solo espacios NO cuenta como contenido (BAJO 1, revisión
+ * 2026-12-08). El único campo no-texto es `consent_at` (`timestamptz`): su sola
+ * presencia (no nulo) ya es contenido. Fuente de verdad única compartida por la función
+ * pura `tieneContenidoFicha` y el predicado SQL de `repararReminderStatesFaltantes`.
+ */
+export const CAMPOS_TEXTO_FICHA: ReadonlySet<CampoContenidoFicha> = new Set([
+  'bio',
+  'cv_url',
+  'foto_url',
+  'linkedin',
+  'github',
+  'ubicacion',
+  'modalidad',
+  'estado_laboral',
+]);
+
 /** Campos relevantes de un `Student` para decidir si su ficha está rellena. */
 export type FilaContenidoFicha = { filled_at: unknown } & Record<CampoContenidoFicha, unknown>;
 
 /**
  * ¿La ficha del alumno tiene **contenido**? Verdadero si cualquiera de
- * `CAMPOS_CONTENIDO_FICHA` es no nulo. No mira `filled_at` (es una señal aparte, ver
+ * `CAMPOS_CONTENIDO_FICHA` es no nulo; para los campos de texto, además, la cadena vacía
+ * o de solo espacios **no** cuenta (BAJO 1: una UI que guardó `bio = ''` no debe dar por
+ * rellena una ficha realmente vacía). No mira `filled_at` (es una señal aparte, ver
  * `debeRepararseCompletado`). Función pura y testeable.
  */
 export function tieneContenidoFicha(fila: FilaContenidoFicha): boolean {
-  return CAMPOS_CONTENIDO_FICHA.some((campo) => fila[campo] != null);
+  return CAMPOS_CONTENIDO_FICHA.some((campo) => {
+    const valor = fila[campo];
+    if (valor == null) return false;
+    if (typeof valor === 'string') return valor.trim().length > 0;
+    return true;
+  });
 }
 
 /**
@@ -155,8 +180,14 @@ export function debeRepararseCompletado(fila: FilaContenidoFicha): boolean {
 export async function repararReminderStatesFaltantes(sql: Sql, _ahora: Date): Promise<number> {
   // Predicado "ficha con contenido" derivado de CAMPOS_CONTENIDO_FICHA: evita que el
   // SQL y `tieneContenidoFicha` diverjan. Se concatena con OR a `s.filled_at is not null`.
+  // En los campos de texto (CAMPOS_TEXTO_FICHA) una cadena vacía o de solo espacios no
+  // cuenta (`nullif(btrim(..), '')`), como en la función pura (BAJO 1). `consent_at`
+  // (timestamptz) no admite btrim: su sola presencia basta.
   const completo = CAMPOS_CONTENIDO_FICHA.reduce(
-    (acc, campo) => sql`${acc} or s.${sql(campo)} is not null`,
+    (acc, campo) =>
+      CAMPOS_TEXTO_FICHA.has(campo)
+        ? sql`${acc} or nullif(btrim(s.${sql(campo)}), '') is not null`
+        : sql`${acc} or s.${sql(campo)} is not null`,
     sql`s.filled_at is not null`,
   );
   // Reintenta ante una violación de FK (código 23503): puede ocurrir si un `Student`

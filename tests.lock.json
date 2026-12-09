@@ -272,6 +272,10 @@
     "tests/model/olvido-urls-propias.test.ts": {
       "sha256": "5af16854a2d07ff89442e8adaf7f9dfc97dcc3ae55862d75c23ae09a459ba071",
       "lockedAt": "2026-12-09T05:08:37.645Z"
+    },
+    "tests/model/contenido-ficha-vacio.test.ts": {
+      "sha256": "d5cffcc10dd1377b50fb00db725a99cb9cae21ac461ea44c708a7b8ff7fcaf96",
+      "lockedAt": "2026-12-09T08:08:33.672Z"
     }
   }
 }
