@@ -268,6 +268,10 @@
     "tests/controller/password-sesiones.test.ts": {
       "sha256": "034c4885828c4ffb35bc1714117c518ba27691dbd6f49a869871744d34757b13",
       "lockedAt": "2026-12-08T20:11:39.339Z"
+    },
+    "tests/model/olvido-urls-propias.test.ts": {
+      "sha256": "5af16854a2d07ff89442e8adaf7f9dfc97dcc3ae55862d75c23ae09a459ba071",
+      "lockedAt": "2026-12-09T05:08:37.645Z"
     }
   }
 }

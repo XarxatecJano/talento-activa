@@ -5,6 +5,7 @@ import { registrarAuditoria } from './audit.js';
 import { reflejarFichaCompletada } from './recordatorios.js';
 import { validarUrlOpcional } from './project.js';
 import { DatosInvalidosError, EmailYaRegistradoError } from './errors.js';
+import { pathBorrableSeguro, type TipoArchivo } from '../controller/storage.js';
 
 const UNIQUE_VIOLATION = '23505';
 const FOREIGN_KEY_VIOLATION = '23503';
@@ -286,6 +287,40 @@ export interface ResultadoOlvido {
   urls: string[];
 }
 
+/**
+ * Filtra las URLs de archivos de un alumno (foto, CV, miniaturas de proyectos) para
+ * el barrido del derecho al olvido, quedándose SOLO con las que apuntan a objetos de
+ * Storage **propiedad del alumno** (`ownerId` == segmento de dueño del path).
+ *
+ * Cierra el borrado cruzado (MEDIO 1, revisión 2026-12-08): `foto_url`, `cv_url` y
+ * `thumbnail_url` admiten por diseño URLs http(s) pegadas a mano (`CAMPOS_URL_FICHA`
+ * solo valida el esquema; convive con la subida por proxy, T32). Sin este filtro, un
+ * alumno podría pegar la URL pública del objeto de OTRO alumno (buckets públicos) y,
+ * al ejercer su olvido, provocar el borrado del archivo ajeno. Reutiliza
+ * `pathBorrableSeguro` — la misma defensa que el borrado al reemplazar (T21) — que
+ * exige bucket del tipo, dueño exacto y nombre de objeto válido (sin traversal).
+ * Función pura y testeable; no borra nada (eso lo hace `barrerArchivos`).
+ */
+export function urlsPropiasParaOlvido(
+  ownerId: string,
+  fotoUrl: string | null | undefined,
+  cvUrl: string | null | undefined,
+  thumbnails: ReadonlyArray<string | null | undefined>,
+): string[] {
+  const candidatos: Array<{ url: string | null | undefined; tipo: TipoArchivo }> = [
+    { url: fotoUrl, tipo: 'foto' },
+    { url: cvUrl, tipo: 'cv' },
+    ...thumbnails.map((url) => ({ url, tipo: 'miniatura' as TipoArchivo })),
+  ];
+  const propias: string[] = [];
+  for (const { url, tipo } of candidatos) {
+    if (typeof url === 'string' && url.length > 0 && pathBorrableSeguro(url, ownerId, tipo) !== null) {
+      propias.push(url);
+    }
+  }
+  return propias;
+}
+
 async function borrarAlumnoInterno(
   sql: Sql,
   columna: 'id' | 'user_id',
@@ -301,12 +336,18 @@ async function borrarAlumnoInterno(
     if (!previa) return { borrado: false, urls: [] };
 
     // Reúne las URLs de archivos a limpiar del Storage ANTES de borrar (snapshot
-    // atómico): foto y CV del alumno + miniaturas de sus proyectos.
+    // atómico): foto y CV del alumno + miniaturas de sus proyectos. Se filtran a
+    // objetos del PROPIO alumno (`previa.user_id`): los campos de URL admiten valores
+    // pegados a mano, así que una URL ajena no debe arrastrar el objeto de otro al
+    // barrido del olvido (MEDIO 1, revisión 2026-12-08).
     const minis = await tx<{ thumbnail_url: string | null }[]>`
       select thumbnail_url from "Project" where student_id = ${previa.id}
     `;
-    const urls = [previa.foto_url, previa.cv_url, ...minis.map((m) => m.thumbnail_url)].filter(
-      (u): u is string => typeof u === 'string' && u.length > 0,
+    const urls = urlsPropiasParaOlvido(
+      previa.user_id,
+      previa.foto_url,
+      previa.cv_url,
+      minis.map((m) => m.thumbnail_url),
     );
 
     // Audita el borrado (snapshot sin datos sensibles) antes de eliminar.
