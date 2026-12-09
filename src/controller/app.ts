@@ -164,6 +164,7 @@ import { bodyLimit } from 'hono/body-limit';
 import { timingSafeEqual } from 'node:crypto';
 import { crearReminderState, procesarRecordatorios, procesarRecordatoriosAnuales } from '../model/recordatorios.js';
 import { enviadorNoop, type EnviadorEmail } from './email.js';
+import { crearLimitadorTasa, type LimitadorTasa } from './rate-limit.js';
 import {
   validarArchivo,
   pathBorrableSeguro,
@@ -191,6 +192,12 @@ export interface OpcionesApp {
   enviador?: EnviadorEmail;
   /** Almacenamiento de archivos (foto/CV/miniatura). Por defecto, en memoria. */
   almacenamiento?: Almacenamiento;
+  /**
+   * Limitador de tasa para los endpoints públicos que envían email (MENOR 1). Por
+   * defecto, en memoria con un cupo generoso por `ip:email`. Inyectable en test para
+   * forzar el límite de forma determinista.
+   */
+  limitadorEmail?: LimitadorTasa;
 }
 
 /**
@@ -225,6 +232,20 @@ function comparacionSegura(a: string, b: string): boolean {
 export function crearApp(sql: Sql, opciones: OpcionesApp = {}): Hono<AppEnv> {
   const enviador = opciones.enviador ?? enviadorNoop;
   const almacenamiento = opciones.almacenamiento ?? crearAlmacenamientoMemoria();
+  // Limitador de tasa de los endpoints públicos de email (MENOR 1, revisión
+  // 2026-12-07). Cupo por `ip:email` y ventana de 1 h. El cupo deja holgura sobre el
+  // uso legítimo (p. ej. pedir un segundo enlace), pero corta el bombardeo en bucle.
+  const limitadorEmail =
+    opciones.limitadorEmail ?? crearLimitadorTasa({ max: 3, ventanaMs: 60 * 60 * 1000 });
+  /**
+   * Clave de limitación por `ip:email` (email normalizado como en BD: `lower(trim)`).
+   * La IP sale de `x-forwarded-for` (primer salto); sin cabecera → `sin-ip` (p. ej.
+   * en tests o invocación directa). No revela nada al cliente: solo es la clave interna.
+   */
+  const claveEmail = (c: Context<AppEnv>, email: string): string => {
+    const ip = c.req.header('x-forwarded-for')?.split(',')[0]?.trim() || 'sin-ip';
+    return `${ip}:${email.trim().toLowerCase()}`;
+  };
   const app = new Hono<AppEnv>();
 
   // Cabeceras de seguridad (defensa en profundidad) en TODAS las respuestas.
@@ -341,6 +362,13 @@ export function crearApp(sql: Sql, opciones: OpcionesApp = {}): Hono<AppEnv> {
     if (!body || typeof body.email !== 'string') {
       return c.json({ error: 'Datos no válidos' }, 400);
     }
+    // Limitación de tasa (MENOR 1): si se supera el cupo por `ip:email`, responde el
+    // MISMO 200 genérico sin tocar BD ni enviar. Así no se filtra el estado por un
+    // oráculo de temporización (anti-enumeración) y, al no invalidar nada, el enlace
+    // vigente del usuario legítimo sobrevive a un bombardeo.
+    if (!limitadorEmail.permite(claveEmail(c, body.email), Date.now())) {
+      return c.json({ ok: true }, 200);
+    }
     const pendiente = await prepararReenvioVerificacion(sql, body.email);
     if (pendiente) {
       try {
@@ -359,6 +387,11 @@ export function crearApp(sql: Sql, opciones: OpcionesApp = {}): Hono<AppEnv> {
     const body = (await c.req.json().catch(() => null)) as { email?: unknown } | null;
     if (!body || typeof body.email !== 'string') {
       return c.json({ error: 'Datos no válidos' }, 400);
+    }
+    // Limitación de tasa (MENOR 1): mismo criterio que en verify/resend. 200 genérico
+    // sin enviar cuando se supera el cupo; no invalida el enlace de reset vigente.
+    if (!limitadorEmail.permite(claveEmail(c, body.email), Date.now())) {
+      return c.json({ ok: true }, 200);
     }
     const solicitud = await crearSolicitudReset(sql, body.email);
     if (solicitud) {

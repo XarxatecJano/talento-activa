@@ -276,6 +276,10 @@
     "tests/model/contenido-ficha-vacio.test.ts": {
       "sha256": "d5cffcc10dd1377b50fb00db725a99cb9cae21ac461ea44c708a7b8ff7fcaf96",
       "lockedAt": "2026-12-09T08:08:33.672Z"
+    },
+    "tests/controller/rate-limit.test.ts": {
+      "sha256": "fc899270dd57ed2739eee0f48863ea5398f71a1467c77e395e5d58f530b2368e",
+      "lockedAt": "2026-12-09T09:13:53.914Z"
     }
   }
 }
