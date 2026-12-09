@@ -2,25 +2,33 @@ import { Hono } from 'hono';
 import type { Context } from 'hono';
 import type { Sql } from 'postgres';
 import { autenticar } from './auth.js';
-import { crearSesion, eliminarSesionPorToken } from '../model/session.js';
-import { obtenerUsuarioPublico, crearUsuario, cambiarPassword, esRol } from '../model/user.js';
+import { crearSesion, eliminarSesionPorToken, hashToken } from '../model/session.js';
+import { obtenerUsuarioPublico, crearUsuario, cambiarPassword, esRol, estaEmailVerificado } from '../model/user.js';
 import { crearTokenVerificacion, verificarEmail, prepararReenvioVerificacion } from '../model/email_verification.js';
 import { crearSolicitudReset, restablecerPassword } from '../model/password_reset.js';
-import { crearEdicion, listarEdiciones, obtenerEdicion, cerrarEdicion } from '../model/edition.js';
+import { crearEdicion, listarEdiciones, obtenerEdicion, cerrarEdicion, actualizarEdicion } from '../model/edition.js';
+import type { CambiosEdicion } from '../model/edition.js';
 import {
   crearAlumno,
   obtenerFichaPorUserId,
   actualizarFicha,
+  actualizarFichaComoAdmin,
   cambiarEstadoPorUserId,
   cambiarEstadoAlumno,
   obtenerAlumnoPublico,
   obtenerAlumnoPublicoConContacto,
+  obtenerFichaAlumnoAdmin,
+  obtenerUserIdDeStudent,
+  listarAlumnosAdmin,
+  cambiarEmailAlumno,
+  cambiarPasswordAlumno,
   borrarAlumnoPorUserId,
   borrarAlumnoPorId,
   registrarConsentimiento,
 } from '../model/student.js';
 import type { CambiosFicha, EstadoStudent } from '../model/student.js';
-import { crearEmpresa, listarEmpresas, obtenerEmpresa, marcarSocia, invitarSocio, listarSociosDeEmpresa } from '../model/company.js';
+import { crearEmpresa, listarEmpresas, obtenerEmpresa, actualizarEmpresa, invitarSocio, listarSociosDeEmpresa } from '../model/company.js';
+import type { CambiosEmpresa } from '../model/company.js';
 import {
   listarEscaparate,
   obtenerEdicionEscaparate,
@@ -54,6 +62,8 @@ import {
   asociarAlumno,
   desasociarAlumno,
   listarAsociacionesAlumno,
+  renombrarItemCatalogo,
+  borrarItemCatalogoEnCascada,
   type CatalogoConfig,
 } from '../model/catalog.js';
 import { DatosInvalidosError, EmailYaRegistradoError, RecursoDuplicadoError } from '../model/errors.js';
@@ -99,6 +109,61 @@ function parsearCambiosFicha(body: unknown): CambiosFicha | null {
     cambios.privacy = b.privacy as Record<string, unknown>;
   }
 
+  return Object.keys(cambios).length > 0 ? cambios : null;
+}
+
+/**
+ * Valida el body de edición de una edición y devuelve los cambios admitidos, o
+ * `null` si algún campo presente tiene el tipo incorrecto o no hay ninguno. Las
+ * reglas de dominio (año razonable, fechas ISO, estado del enum) las valida el
+ * modelo `actualizarEdicion` y se traducen a 400.
+ */
+function parsearCambiosEdicion(body: unknown): CambiosEdicion | null {
+  if (typeof body !== 'object' || body === null) return null;
+  const b = body as Record<string, unknown>;
+  const cambios: CambiosEdicion = {};
+  if ('nombre' in b) {
+    if (typeof b.nombre !== 'string') return null;
+    cambios.nombre = b.nombre;
+  }
+  if ('anio' in b) {
+    if (typeof b.anio !== 'number') return null;
+    cambios.anio = b.anio;
+  }
+  for (const k of ['fecha_inicio', 'fecha_fin'] as const) {
+    if (k in b) {
+      if (b[k] !== null && typeof b[k] !== 'string') return null;
+      cambios[k] = b[k] as string | null;
+    }
+  }
+  if ('estado' in b) {
+    if (b.estado !== 'abierta' && b.estado !== 'cerrada') return null;
+    cambios.estado = b.estado;
+  }
+  return Object.keys(cambios).length > 0 ? cambios : null;
+}
+
+/**
+ * Valida el body de edición de empresa y devuelve los cambios admitidos, o `null`
+ * si algún campo presente es inválido o no hay ninguno. Enviar solo `es_socia`
+ * mantiene el comportamiento histórico de marcado de socia.
+ */
+function parsearCambiosEmpresa(body: unknown): CambiosEmpresa | null {
+  if (typeof body !== 'object' || body === null) return null;
+  const b = body as Record<string, unknown>;
+  const cambios: CambiosEmpresa = {};
+  if ('nombre' in b) {
+    if (typeof b.nombre !== 'string' || b.nombre.trim() === '') return null;
+    cambios.nombre = b.nombre;
+  }
+  if ('contacto' in b) {
+    if (b.contacto !== null && typeof b.contacto !== 'string') return null;
+    cambios.contacto = b.contacto as string | null;
+  }
+  if ('es_socia' in b) {
+    if (typeof b.es_socia !== 'boolean') return null;
+    cambios.es_socia = b.es_socia;
+  }
   return Object.keys(cambios).length > 0 ? cambios : null;
 }
 
@@ -164,9 +229,11 @@ import { bodyLimit } from 'hono/body-limit';
 import { timingSafeEqual } from 'node:crypto';
 import { crearReminderState, procesarRecordatorios, procesarRecordatoriosAnuales } from '../model/recordatorios.js';
 import { enviadorNoop, type EnviadorEmail } from './email.js';
+import { crearLimitadorTasa, type LimitadorTasa } from './rate-limit.js';
 import {
   validarArchivo,
   pathBorrableSeguro,
+  barrerArchivos,
   crearAlmacenamientoMemoria,
   type Almacenamiento,
   type ArchivoSubir,
@@ -190,6 +257,12 @@ export interface OpcionesApp {
   enviador?: EnviadorEmail;
   /** Almacenamiento de archivos (foto/CV/miniatura). Por defecto, en memoria. */
   almacenamiento?: Almacenamiento;
+  /**
+   * Limitador de tasa para los endpoints públicos que envían email (MENOR 1). Por
+   * defecto, en memoria con un cupo generoso por `ip:email`. Inyectable en test para
+   * forzar el límite de forma determinista.
+   */
+  limitadorEmail?: LimitadorTasa;
 }
 
 /**
@@ -224,6 +297,20 @@ function comparacionSegura(a: string, b: string): boolean {
 export function crearApp(sql: Sql, opciones: OpcionesApp = {}): Hono<AppEnv> {
   const enviador = opciones.enviador ?? enviadorNoop;
   const almacenamiento = opciones.almacenamiento ?? crearAlmacenamientoMemoria();
+  // Limitador de tasa de los endpoints públicos de email (MENOR 1, revisión
+  // 2026-12-07). Cupo por `ip:email` y ventana de 1 h. El cupo deja holgura sobre el
+  // uso legítimo (p. ej. pedir un segundo enlace), pero corta el bombardeo en bucle.
+  const limitadorEmail =
+    opciones.limitadorEmail ?? crearLimitadorTasa({ max: 3, ventanaMs: 60 * 60 * 1000 });
+  /**
+   * Clave de limitación por `ip:email` (email normalizado como en BD: `lower(trim)`).
+   * La IP sale de `x-forwarded-for` (primer salto); sin cabecera → `sin-ip` (p. ej.
+   * en tests o invocación directa). No revela nada al cliente: solo es la clave interna.
+   */
+  const claveEmail = (c: Context<AppEnv>, email: string): string => {
+    const ip = c.req.header('x-forwarded-for')?.split(',')[0]?.trim() || 'sin-ip';
+    return `${ip}:${email.trim().toLowerCase()}`;
+  };
   const app = new Hono<AppEnv>();
 
   // Cabeceras de seguridad (defensa en profundidad) en TODAS las respuestas.
@@ -340,6 +427,13 @@ export function crearApp(sql: Sql, opciones: OpcionesApp = {}): Hono<AppEnv> {
     if (!body || typeof body.email !== 'string') {
       return c.json({ error: 'Datos no válidos' }, 400);
     }
+    // Limitación de tasa (MENOR 1): si se supera el cupo por `ip:email`, responde el
+    // MISMO 200 genérico sin tocar BD ni enviar. Así no se filtra el estado por un
+    // oráculo de temporización (anti-enumeración) y, al no invalidar nada, el enlace
+    // vigente del usuario legítimo sobrevive a un bombardeo.
+    if (!limitadorEmail.permite(claveEmail(c, body.email), Date.now())) {
+      return c.json({ ok: true }, 200);
+    }
     const pendiente = await prepararReenvioVerificacion(sql, body.email);
     if (pendiente) {
       try {
@@ -358,6 +452,11 @@ export function crearApp(sql: Sql, opciones: OpcionesApp = {}): Hono<AppEnv> {
     const body = (await c.req.json().catch(() => null)) as { email?: unknown } | null;
     if (!body || typeof body.email !== 'string') {
       return c.json({ error: 'Datos no válidos' }, 400);
+    }
+    // Limitación de tasa (MENOR 1): mismo criterio que en verify/resend. 200 genérico
+    // sin enviar cuando se supera el cupo; no invalida el enlace de reset vigente.
+    if (!limitadorEmail.permite(claveEmail(c, body.email), Date.now())) {
+      return c.json({ ok: true }, 200);
     }
     const solicitud = await crearSolicitudReset(sql, body.email);
     if (solicitud) {
@@ -414,7 +513,12 @@ export function crearApp(sql: Sql, opciones: OpcionesApp = {}): Hono<AppEnv> {
       return c.json({ error: 'Datos no válidos' }, 400);
     }
     try {
-      const r = await cambiarPassword(sql, actor.id, body.actual, body.nueva);
+      // Conserva la sesión actual (el titular no se desconecta de su dispositivo)
+      // y cierra las demás como medida de seguridad.
+      const tokenActual = leerTokenCookie(c.req.header('Cookie'));
+      const r = await cambiarPassword(sql, actor.id, body.actual, body.nueva, {
+        conservarTokenHash: tokenActual ? hashToken(tokenActual) : undefined,
+      });
       if (r === 'credencial-invalida') return c.json({ error: 'La contraseña actual no es correcta' }, 401);
       return c.json({ ok: true }, 200);
     } catch (err) {
@@ -468,6 +572,21 @@ export function crearApp(sql: Sql, opciones: OpcionesApp = {}): Hono<AppEnv> {
     return c.json(ed);
   });
 
+  // Admin edita una edición: nombre/año/fechas y reabrir/cerrar (estado).
+  app.patch('/api/ediciones/:id', requiereAuth(sql), requiereRol('ADMIN'), uuidParam(), async (c) => {
+    const actor = c.get('actor');
+    const cambios = parsearCambiosEdicion(await c.req.json().catch(() => null));
+    if (!cambios) return c.json({ error: 'Datos no válidos' }, 400);
+    try {
+      const ed = await actualizarEdicion(sql, c.req.param('id'), cambios, actor.id);
+      if (!ed) return c.json({ error: 'No encontrada' }, 404);
+      return c.json(ed);
+    } catch (err) {
+      if (err instanceof DatosInvalidosError) return c.json({ error: err.message }, 400);
+      throw err;
+    }
+  });
+
   // --- Alumnos (alta por admin; alumno finalizado) ----------------------------
 
   app.post('/api/alumnos', requiereAuth(sql), requiereRol('ADMIN'), async (c) => {
@@ -509,6 +628,18 @@ export function crearApp(sql: Sql, opciones: OpcionesApp = {}): Hono<AppEnv> {
       if (err instanceof DatosInvalidosError) return c.json({ error: err.message }, 400);
       throw err;
     }
+  });
+
+  // Admin lista todos los alumnos (gestión): sin filtro de privacidad ni de
+  // consentimiento. Filtros opcionales por texto (`?q=`) y por edición (`?edicion=`).
+  // No colisiona con `/api/alumnos/me` ni `/api/alumnos/:id` (distinta profundidad).
+  app.get('/api/alumnos', requiereAuth(sql), requiereRol('ADMIN'), async (c) => {
+    const q = c.req.query('q')?.trim() || undefined;
+    const edicion = c.req.query('edicion') || undefined;
+    if (edicion !== undefined && !esUuid(edicion)) {
+      return c.json({ error: 'Datos no válidos' }, 400);
+    }
+    return c.json(await listarAlumnosAdmin(sql, { q, edicion }));
   });
 
   // --- Ficha propia del alumno ------------------------------------------------
@@ -644,6 +775,68 @@ export function crearApp(sql: Sql, opciones: OpcionesApp = {}): Hono<AppEnv> {
     const student = await cambiarEstadoAlumno(sql, c.req.param('id'), body.estado as EstadoStudent, actor.id);
     if (!student) return c.json({ error: 'No encontrado' }, 404);
     return c.json(student);
+  });
+
+  // Admin edita la ficha de cualquier alumno (mismos campos que la ficha propia).
+  // Registrada DESPUÉS de las rutas `/api/alumnos/me/*` para que "me" no la capture.
+  app.patch('/api/alumnos/:id', requiereAuth(sql), requiereRol('ADMIN'), uuidParam(), async (c) => {
+    const actor = c.get('actor');
+    const cambios = parsearCambiosFicha(await c.req.json().catch(() => null));
+    if (!cambios) return c.json({ error: 'Datos no válidos' }, 400);
+    try {
+      const ficha = await actualizarFichaComoAdmin(sql, c.req.param('id'), cambios, actor.id);
+      if (!ficha) return c.json({ error: 'No encontrado' }, 404);
+      return c.json(ficha);
+    } catch (err) {
+      if (err instanceof DatosInvalidosError) return c.json({ error: err.message }, 400);
+      throw err;
+    }
+  });
+
+  // Admin cambia el email de un alumno: unicidad (409 genérico anti-enumeración),
+  // marca el email como NO verificado y dispara un nuevo enlace de verificación
+  // (best-effort). Nunca audita ni expone el token.
+  app.patch('/api/alumnos/:id/email', requiereAuth(sql), requiereRol('ADMIN'), uuidParam(), async (c) => {
+    const actor = c.get('actor');
+    const body = (await c.req.json().catch(() => null)) as { email?: unknown } | null;
+    if (!body || typeof body.email !== 'string') return c.json({ error: 'Datos no válidos' }, 400);
+    try {
+      const r = await cambiarEmailAlumno(sql, c.req.param('id'), body.email, actor.id);
+      if (r === 'sin-alumno') return c.json({ error: 'No encontrado' }, 404);
+      // El cambio de email ya está hecho; el reenvío de verificación es best-effort
+      // pero NO silencioso: si falla (creación de token o envío), se registra en logs
+      // y se informa con `verificacion_enviada:false` para que el admin lo sepa y use
+      // el reenvío de verificación. No invalida el cambio de email.
+      let verificacionEnviada = false;
+      try {
+        const { token } = await crearTokenVerificacion(sql, r.userId);
+        await enviador.enviarVerificacion(r.email, token);
+        verificacionEnviada = true;
+      } catch (e) {
+        console.error('[admin/alumno/email] no se pudo enviar la verificación tras cambiar el email:', e);
+      }
+      return c.json({ ok: true, verificacion_enviada: verificacionEnviada });
+    } catch (err) {
+      if (err instanceof EmailYaRegistradoError) return c.json({ error: err.message }, 409);
+      if (err instanceof DatosInvalidosError) return c.json({ error: err.message }, 400);
+      throw err;
+    }
+  });
+
+  // Admin fija una nueva contraseña a un alumno (must_change_password=true). Nunca
+  // audita ni expone el hash.
+  app.patch('/api/alumnos/:id/password', requiereAuth(sql), requiereRol('ADMIN'), uuidParam(), async (c) => {
+    const actor = c.get('actor');
+    const body = (await c.req.json().catch(() => null)) as { password?: unknown } | null;
+    if (!body || typeof body.password !== 'string') return c.json({ error: 'Datos no válidos' }, 400);
+    try {
+      const r = await cambiarPasswordAlumno(sql, c.req.param('id'), body.password, actor.id);
+      if (r === 'sin-alumno') return c.json({ error: 'No encontrado' }, 404);
+      return c.json({ ok: true });
+    } catch (err) {
+      if (err instanceof DatosInvalidosError) return c.json({ error: err.message }, 400);
+      throw err;
+    }
   });
 
   // --- Proyectos del alumno (propios) -----------------------------------------
@@ -786,8 +979,11 @@ export function crearApp(sql: Sql, opciones: OpcionesApp = {}): Hono<AppEnv> {
     requiereEmailVerificado(sql),
     async (c) => {
       const actor = c.get('actor');
-      const borrado = await borrarAlumnoPorUserId(sql, actor.id, actor.id);
+      const { borrado, urls } = await borrarAlumnoPorUserId(sql, actor.id, actor.id);
       if (!borrado) return c.json({ error: 'Ficha no encontrada' }, 404);
+      // Limpieza best-effort del Storage (foto/CV/miniaturas): sin esto, los objetos
+      // en buckets públicos seguirían accesibles por su URL (RGPD, ALTO 1).
+      await barrerArchivos(almacenamiento, urls);
       return c.body(null, 204);
     },
   );
@@ -795,8 +991,9 @@ export function crearApp(sql: Sql, opciones: OpcionesApp = {}): Hono<AppEnv> {
   // Admin ejerce el borrado de un alumno (derecho al olvido).
   app.delete('/api/alumnos/:id', requiereAuth(sql), requiereRol('ADMIN'), uuidParam(), async (c) => {
     const actor = c.get('actor');
-    const borrado = await borrarAlumnoPorId(sql, c.req.param('id'), actor.id);
+    const { borrado, urls } = await borrarAlumnoPorId(sql, c.req.param('id'), actor.id);
     if (!borrado) return c.json({ error: 'No encontrado' }, 404);
+    await barrerArchivos(almacenamiento, urls);
     return c.body(null, 204);
   });
 
@@ -825,19 +1022,34 @@ export function crearApp(sql: Sql, opciones: OpcionesApp = {}): Hono<AppEnv> {
     return c.body(null, 204);
   });
 
-  // Empresa consulta un alumno (solo activos; enforcement de visibilidad).
-  app.get(
-    '/api/alumnos/:id',
-    requiereAuth(sql),
-    requiereRol('SOCIO'),
-    requiereEmailVerificado(sql),
-    uuidParam(),
-    async (c) => {
-      const alumno = await obtenerAlumnoPublico(sql, c.req.param('id'));
+  // GET /api/alumnos/:id — un único handler que ramifica por rol (no se pueden
+  // registrar dos handlers para el mismo path+método sin que el primer `requiereRol`
+  // cortocircuite). ADMIN: ficha COMPLETA sin filtrado de privacidad (email, skills,
+  // idiomas). SOCIO (verificado): proyección pública con enforcement de visibilidad
+  // (solo activos + consentidos). Otros roles: 403.
+  app.get('/api/alumnos/:id', requiereAuth(sql), uuidParam(), async (c) => {
+    const actor = c.get('actor');
+    const id = c.req.param('id');
+
+    if (actor.rol === 'ADMIN') {
+      const ficha = await obtenerFichaAlumnoAdmin(sql, id);
+      if (!ficha) return c.json({ error: 'No encontrado' }, 404);
+      const skills = await listarAsociacionesAlumno(sql, SKILL_CFG, ficha.user_id);
+      const idiomas = await listarAsociacionesAlumno(sql, LANGUAGE_CFG, ficha.user_id);
+      return c.json({ ...ficha, skills, idiomas });
+    }
+
+    if (actor.rol === 'SOCIO') {
+      if (!(await estaEmailVerificado(sql, actor.id))) {
+        return c.json({ error: 'Email no verificado' }, 403);
+      }
+      const alumno = await obtenerAlumnoPublico(sql, id);
       if (!alumno) return c.json({ error: 'No encontrado' }, 404);
       return c.json(alumno);
-    },
-  );
+    }
+
+    return c.json({ error: 'No autorizado' }, 403);
+  });
 
   // --- Escaparate (lectura; solo SOCIO verificado) ----------------------------
   // Cards de alumnos consultables (activos + consentidos) agrupadas por edición,
@@ -1065,13 +1277,16 @@ export function crearApp(sql: Sql, opciones: OpcionesApp = {}): Hono<AppEnv> {
 
   app.patch('/api/empresas/:id', requiereAuth(sql), requiereRol('ADMIN'), uuidParam(), async (c) => {
     const actor = c.get('actor');
-    const body = (await c.req.json().catch(() => null)) as { es_socia?: unknown } | null;
-    if (!body || typeof body.es_socia !== 'boolean') {
-      return c.json({ error: 'Datos no válidos' }, 400);
+    const cambios = parsearCambiosEmpresa(await c.req.json().catch(() => null));
+    if (!cambios) return c.json({ error: 'Datos no válidos' }, 400);
+    try {
+      const empresa = await actualizarEmpresa(sql, c.req.param('id'), cambios, actor.id);
+      if (!empresa) return c.json({ error: 'No encontrada' }, 404);
+      return c.json(empresa);
+    } catch (err) {
+      if (err instanceof DatosInvalidosError) return c.json({ error: err.message }, 400);
+      throw err;
     }
-    const empresa = await marcarSocia(sql, c.req.param('id'), body.es_socia, actor.id);
-    if (!empresa) return c.json({ error: 'No encontrada' }, 404);
-    return c.json(empresa);
   });
 
   // --- Catálogos (skills, idiomas) + asociación N:M con nivel ------------------
@@ -1132,6 +1347,71 @@ export function crearApp(sql: Sql, opciones: OpcionesApp = {}): Hono<AppEnv> {
       uuidParam(),
       async (c) => {
         const ok = await desasociarAlumno(sql, cfg, c.get('actor').id, c.req.param('id'), c.get('actor').id);
+        if (!ok) return c.json({ error: 'No encontrado' }, 404);
+        return c.body(null, 204);
+      },
+    );
+
+    // Catálogo: renombrar (ADMIN). 409 si el nuevo nombre ya existe (unique).
+    app.patch(`/api/${basePath}/:id`, requiereAuth(sql), requiereRol('ADMIN'), uuidParam(), async (c) => {
+      const actor = c.get('actor');
+      const body = (await c.req.json().catch(() => null)) as { nombre?: unknown } | null;
+      if (!body || typeof body.nombre !== 'string') return c.json({ error: 'Datos no válidos' }, 400);
+      try {
+        const item = await renombrarItemCatalogo(sql, cfg, c.req.param('id'), body.nombre, actor.id);
+        if (!item) return c.json({ error: 'No encontrado' }, 404);
+        return c.json(item);
+      } catch (err) {
+        if (err instanceof RecursoDuplicadoError) return c.json({ error: err.message }, 409);
+        if (err instanceof DatosInvalidosError) return c.json({ error: err.message }, 400);
+        throw err;
+      }
+    });
+
+    // Catálogo: borrar en cascada (ADMIN) — borra el item y sus asociaciones.
+    app.delete(`/api/${basePath}/:id`, requiereAuth(sql), requiereRol('ADMIN'), uuidParam(), async (c) => {
+      const actor = c.get('actor');
+      const ok = await borrarItemCatalogoEnCascada(sql, cfg, c.req.param('id'), actor.id);
+      if (!ok) return c.json({ error: 'No encontrado' }, 404);
+      return c.body(null, 204);
+    });
+
+    // Admin edita las asociaciones de un alumno (por student_id): fija/actualiza el
+    // nivel. Reutiliza `asociarAlumno` resolviendo el user del alumno.
+    app.put(
+      `/api/alumnos/:id/${basePath}/:catalogId`,
+      requiereAuth(sql),
+      requiereRol('ADMIN'),
+      uuidParam('id'),
+      uuidParam('catalogId'),
+      async (c) => {
+        const actor = c.get('actor');
+        const body = (await c.req.json().catch(() => null)) as { nivel?: unknown } | null;
+        if (!body || typeof body.nivel !== 'string') return c.json({ error: 'Datos no válidos' }, 400);
+        const userId = await obtenerUserIdDeStudent(sql, c.req.param('id'));
+        if (!userId) return c.json({ error: 'No encontrado' }, 404);
+        try {
+          const r = await asociarAlumno(sql, cfg, userId, c.req.param('catalogId'), body.nivel, actor.id);
+          if (r !== 'ok') return c.json({ error: 'No encontrado' }, 404);
+          return c.json({ ok: true });
+        } catch (err) {
+          if (err instanceof DatosInvalidosError) return c.json({ error: err.message }, 400);
+          throw err;
+        }
+      },
+    );
+
+    app.delete(
+      `/api/alumnos/:id/${basePath}/:catalogId`,
+      requiereAuth(sql),
+      requiereRol('ADMIN'),
+      uuidParam('id'),
+      uuidParam('catalogId'),
+      async (c) => {
+        const actor = c.get('actor');
+        const userId = await obtenerUserIdDeStudent(sql, c.req.param('id'));
+        if (!userId) return c.json({ error: 'No encontrado' }, 404);
+        const ok = await desasociarAlumno(sql, cfg, userId, c.req.param('catalogId'), actor.id);
         if (!ok) return c.json({ error: 'No encontrado' }, 404);
         return c.body(null, 204);
       },

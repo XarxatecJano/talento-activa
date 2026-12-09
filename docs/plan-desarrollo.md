@@ -375,6 +375,33 @@ En cada conexión, de forma autónoma:
 > **Fase 4** (chatbot con guardarraíles, auto-miniaturas): **APLAZADA** por decisión
 > del responsable (2026-12-07). No se implementa de momento; sin detallar en tareas.
 
+## Administración ampliada — edición de registros (2026-12-09)
+
+> A petición del responsable: el admin puede **editar y actualizar cualquier
+> registro** que haya introducido. Decisiones: editar alumno incluye ficha +
+> skills/idiomas + estado **+ email y contraseña**; borrado de skill/idioma del
+> catálogo **en cascada**; ediciones editables (nombre/año/fechas) y **reabribles**.
+
+- [x] **Backend:** modelos `actualizarEdicion`, `actualizarEmpresa`,
+  `actualizarFichaComoAdmin` (refactor de `actualizarFicha` a interno parametrizado,
+  firma intacta), `listarAlumnosAdmin`, `obtenerFichaAlumnoAdmin`, `cambiarEmailAlumno`
+  (re-verificación + anti-enumeración 409), `cambiarPasswordAlumno`
+  (`must_change_password`, sin hash en auditoría), catálogo `renombrarItemCatalogo` y
+  `borrarItemCatalogoEnCascada`. Endpoints ADMIN: `PATCH /api/ediciones/:id`,
+  `PATCH /api/empresas/:id` (ampliado), `GET /api/alumnos` (lista+búsqueda — cierra el
+  pendiente de DEPLOY.md §5), `GET|PATCH /api/alumnos/:id` (GET ramifica por rol:
+  ADMIN ve todo / SOCIO mantiene el enforcement), `PATCH /:id/email|password`,
+  `PUT|DELETE /:id/skills|idiomas/:catalogId`, `PATCH|DELETE /api/{skills,idiomas}/:id`.
+  Todo auditado (actor=admin). Tests bloqueados `tests/{model,controller}/admin-edit.test.ts`.
+- [x] **Frontend (`views-admin.js`):** editar edición/empresa; **lista + búsqueda** de
+  alumnos (reemplaza el "pega el UUID") con panel de edición en 4 secciones
+  (ficha / skills-idiomas / acceso-email-password / estado-empresa-olvido); renombrar
+  y borrar (cascada) en catálogos. Verificado E2E en navegador (login admin, búsqueda,
+  editar ficha → PATCH persiste).
+- Revisión 2026-12-09: APTO, sin bloqueantes; cerrado un BAJO (el reenvío de
+  verificación tras cambiar email ya no se traga en silencio: loguea y devuelve
+  `verificacion_enviada`).
+
 ## Decisiones de cierre de Fase 1 (revisión 2026-11-26)
 
 Documentadas a raíz de la auditoría `docs/revisiones/2026-11-26.md`:

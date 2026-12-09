@@ -1,10 +1,12 @@
 import type { Sql, ISql } from 'postgres';
-import { insertarUsuario } from './user.js';
+import { insertarUsuario, normalizarEmail } from './user.js';
 import type { UsuarioPublico } from './user.js';
+import { hashPassword } from './password.js';
 import { registrarAuditoria } from './audit.js';
 import { reflejarFichaCompletada } from './recordatorios.js';
 import { validarUrlOpcional } from './project.js';
 import { DatosInvalidosError, EmailYaRegistradoError } from './errors.js';
+import { pathBorrableSeguro, type TipoArchivo } from '../controller/storage.js';
 
 const UNIQUE_VIOLATION = '23505';
 const FOREIGN_KEY_VIOLATION = '23503';
@@ -107,22 +109,26 @@ export async function obtenerFichaPorUserId(sql: Sql, userId: string): Promise<F
 }
 
 /**
- * Actualiza la ficha propia del alumno (solo los campos presentes en `cambios`),
- * respetando la privacidad por campo (`privacy` jsonb), y audita el UPDATE con el
- * diff de los campos enviados.
+ * Núcleo compartido de edición de ficha, resoluble por `user_id` (el propio
+ * alumno) o por `id` de Student (el admin). Actualiza solo los campos presentes en
+ * `cambios`, respeta la privacidad por campo (`privacy` jsonb) y audita el UPDATE
+ * con el diff de los campos enviados. Si es la primera vez que se completa la ficha
+ * (`filled_at` nulo), la sella y detiene el ciclo de recordatorios, igual tanto si
+ * la rellena el alumno como el admin.
  *
  * @returns la ficha actualizada, o `null` si el alumno no existe.
  */
-export async function actualizarFicha(
+async function actualizarFichaInterno(
   sql: Sql,
-  userId: string,
+  columna: 'user_id' | 'id',
+  valor: string,
   cambios: CambiosFicha,
   idActor: string | null,
 ): Promise<FichaStudent | null> {
   validarUrlsFicha(cambios);
   const resultado = await sql.begin(async (tx) => {
     const previas = await tx<FichaStudent[]>`
-      select ${PROY_FICHA(tx)} from "Student" where user_id = ${userId} for update
+      select ${PROY_FICHA(tx)} from "Student" where ${tx(columna)} = ${valor} for update
     `;
     const previa = previas[0];
     if (!previa) return null;
@@ -147,10 +153,10 @@ export async function actualizarFicha(
         linkedin = ${elegir('linkedin')},
         github = ${elegir('github')},
         privacy = ${tx.json(privacy as Parameters<typeof tx.json>[0])},
-        -- Primera vez que el alumno rellena su ficha: sella filled_at (parada del
-        -- ciclo de recordatorios, Fase 3). coalesce => solo se sella una vez.
+        -- Primera vez que se rellena la ficha: sella filled_at (parada del ciclo de
+        -- recordatorios, Fase 3). coalesce => solo se sella una vez.
         filled_at = coalesce(filled_at, now())
-      where user_id = ${userId}
+      where id = ${previa.id}
     `;
 
     // Diff auditado: solo los campos enviados.
@@ -177,11 +183,197 @@ export async function actualizarFicha(
     }
 
     const filas = await tx<FichaStudent[]>`
-      select ${PROY_FICHA(tx)} from "Student" where user_id = ${userId}
+      select ${PROY_FICHA(tx)} from "Student" where id = ${previa.id}
     `;
     return filas[0]!;
   });
   return (resultado as FichaStudent | null) ?? null;
+}
+
+/**
+ * Actualiza la ficha propia del alumno (por `user_id`). Ver `actualizarFichaInterno`.
+ * @returns la ficha actualizada, o `null` si el alumno no existe.
+ */
+export function actualizarFicha(
+  sql: Sql,
+  userId: string,
+  cambios: CambiosFicha,
+  idActor: string | null,
+): Promise<FichaStudent | null> {
+  return actualizarFichaInterno(sql, 'user_id', userId, cambios, idActor);
+}
+
+/**
+ * Edita la ficha de cualquier alumno como ADMIN (por `id` de Student). Mismos
+ * campos y comportamiento que la edición propia (sellado de `filled_at` y parada
+ * del ciclo de recordatorios), pero el actor auditado es el admin.
+ * @returns la ficha actualizada, o `null` si el alumno no existe.
+ */
+export function actualizarFichaComoAdmin(
+  sql: Sql,
+  studentId: string,
+  cambios: CambiosFicha,
+  idActor: string | null,
+): Promise<FichaStudent | null> {
+  return actualizarFichaInterno(sql, 'id', studentId, cambios, idActor);
+}
+
+/** Resuelve el `user_id` de un alumno por su `id` de Student, o `null`. */
+export async function obtenerUserIdDeStudent(sql: Sql, studentId: string): Promise<string | null> {
+  const filas = await sql<{ user_id: string }[]>`select user_id from "Student" where id = ${studentId}`;
+  return filas[0]?.user_id ?? null;
+}
+
+/**
+ * Ficha completa de un alumno para el ADMIN: la proyección interna (sin filtrado de
+ * privacidad) más el email y los flags de cuenta del `User`. Lectura (no audita).
+ * @returns la ficha, o `null` si el alumno no existe.
+ */
+export interface FichaAdmin extends FichaStudent {
+  email: string;
+  email_verified: boolean;
+  must_change_password: boolean;
+}
+
+export async function obtenerFichaAlumnoAdmin(sql: Sql, studentId: string): Promise<FichaAdmin | null> {
+  const filas = await sql<FichaAdmin[]>`
+    select
+      s.id, s.user_id, s.edition_id, s.current_company_id, s.nombre, s.foto_url, s.bio,
+      s.ubicacion, s.disponibilidad_traslado, s.modalidad, s.estado_laboral, s.cv_url,
+      s.linkedin, s.github, s.consent_at::text as consent_at, s.estado, s.privacy,
+      s.filled_at::text as filled_at, s.created_at::text as created_at,
+      u.email, u.email_verified, u.must_change_password
+    from "Student" s join "User" u on u.id = s.user_id
+    where s.id = ${studentId}
+  `;
+  return filas[0] ?? null;
+}
+
+/** Fila de gestión de un alumno (vista admin): identidad + estado + metadatos. */
+export interface AlumnoAdmin {
+  id: string;
+  nombre: string;
+  email: string;
+  edition_id: string;
+  nombre_edicion: string | null;
+  estado: EstadoStudent;
+  consent_at: string | null;
+  filled_at: string | null;
+  current_company_id: string | null;
+}
+
+/** Filtros opcionales del listado de alumnos (admin). */
+export interface FiltrosAlumnoAdmin {
+  /** Texto libre sobre nombre o email (case-insensitive, substring). */
+  q?: string;
+  /** Edición concreta (UUID). */
+  edicion?: string;
+}
+
+/**
+ * Lista todos los alumnos para el ADMIN (sin filtro de privacidad ni de
+ * consentimiento: el admin lo ve todo), con campos de gestión. Filtros opcionales
+ * por texto (`q`, sobre nombre/email) y por edición. Lectura (no audita).
+ */
+export async function listarAlumnosAdmin(
+  sql: Sql,
+  filtros: FiltrosAlumnoAdmin = {},
+): Promise<AlumnoAdmin[]> {
+  const q = filtros.q?.trim();
+  const patron = q ? `%${q}%` : null;
+  const edicion = filtros.edicion ?? null;
+  return sql<AlumnoAdmin[]>`
+    select s.id, s.nombre, u.email, s.edition_id, e.nombre as nombre_edicion,
+           s.estado, s.consent_at::text as consent_at, s.filled_at::text as filled_at,
+           s.current_company_id
+    from "Student" s
+    join "User" u on u.id = s.user_id
+    left join "Edition" e on e.id = s.edition_id
+    where ${patron ? sql`(s.nombre ilike ${patron} or u.email ilike ${patron})` : sql`true`}
+      and ${edicion ? sql`s.edition_id = ${edicion}` : sql`true`}
+    order by s.created_at desc
+  `;
+}
+
+/**
+ * ADMIN cambia el email de un alumno: valida formato y unicidad, pone
+ * `email_verified=false` (hay que re-verificar) y audita el cambio (email
+ * antiguo→nuevo; nunca tokens). La creación del token de verificación y el envío
+ * los orquesta el controlador.
+ *
+ * @returns `{ userId, email }` tras el cambio, o `'sin-alumno'` si no existe.
+ * @throws {DatosInvalidosError} email con formato no válido.
+ * @throws {EmailYaRegistradoError} email ya en uso (anti-enumeración, 409 genérico).
+ */
+export async function cambiarEmailAlumno(
+  sql: Sql,
+  studentId: string,
+  nuevoEmail: string,
+  idActor: string | null,
+): Promise<{ userId: string; email: string } | 'sin-alumno'> {
+  const email = normalizarEmail(nuevoEmail);
+  try {
+    const resultado = await sql.begin(async (tx) => {
+      const filas = await tx<{ user_id: string; email: string }[]>`
+        select s.user_id, u.email from "Student" s join "User" u on u.id = s.user_id
+        where s.id = ${studentId} for update
+      `;
+      const fila = filas[0];
+      if (!fila) return 'sin-alumno' as const;
+
+      await tx`update "User" set email = ${email}, email_verified = false where id = ${fila.user_id}`;
+      await registrarAuditoria(tx, {
+        idUsuario: idActor,
+        tabla: 'User',
+        idRegistro: fila.user_id,
+        operacion: 'UPDATE',
+        datosAnteriores: { email: fila.email },
+        datosNuevos: { email, email_verified: false },
+      });
+      return { userId: fila.user_id, email };
+    });
+    return resultado as { userId: string; email: string } | 'sin-alumno';
+  } catch (err) {
+    if (codigo(err) === UNIQUE_VIOLATION) throw new EmailYaRegistradoError();
+    throw err;
+  }
+}
+
+/**
+ * ADMIN fija una nueva contraseña a un alumno: valida la longitud, la hashea
+ * (Argon2id) y pone `must_change_password=true` (el alumno la cambia en su primer
+ * acceso). Audita el cambio SIN el hash (invariante de seguridad).
+ *
+ * @returns `'ok'` si se cambió; `'sin-alumno'` si el alumno no existe.
+ * @throws {DatosInvalidosError} si la contraseña está fuera de rango (12–256).
+ */
+export async function cambiarPasswordAlumno(
+  sql: Sql,
+  studentId: string,
+  nuevaPassword: string,
+  idActor: string | null,
+): Promise<'ok' | 'sin-alumno'> {
+  const nuevoHash = await hashPassword(nuevaPassword); // valida longitud antes de tocar la BD
+  return await sql.begin(async (tx) => {
+    const filas = await tx<{ user_id: string }[]>`
+      select user_id from "Student" where id = ${studentId} for update
+    `;
+    const fila = filas[0];
+    if (!fila) return 'sin-alumno' as const;
+
+    await tx`
+      update "User" set password_hash = ${nuevoHash}, must_change_password = true where id = ${fila.user_id}
+    `;
+    await registrarAuditoria(tx, {
+      idUsuario: idActor,
+      tabla: 'User',
+      idRegistro: fila.user_id,
+      operacion: 'UPDATE',
+      // NUNCA el hash ni la contraseña en claro.
+      datosNuevos: { password_cambiada: true, must_change_password: true },
+    });
+    return 'ok' as const;
+  });
 }
 
 /**
@@ -274,19 +466,80 @@ export function cambiarEstadoAlumno(
   return cambiarEstadoInterno(sql, 'id', studentId, estado, idActor);
 }
 
+/**
+ * Resultado del derecho al olvido. `borrado` indica si existía el alumno; `urls`
+ * reúne las URLs de sus archivos de Storage (foto, CV, miniaturas de proyectos) que
+ * el controlador debe limpiar **best-effort** tras el borrado en cascada de BD (ver
+ * `barrerArchivos`): en buckets públicos, un objeto no borrado seguiría accesible por
+ * su URL, un incumplimiento del derecho al olvido (ALTO 1, revisión 2026-12-07).
+ */
+export interface ResultadoOlvido {
+  borrado: boolean;
+  urls: string[];
+}
+
+/**
+ * Filtra las URLs de archivos de un alumno (foto, CV, miniaturas de proyectos) para
+ * el barrido del derecho al olvido, quedándose SOLO con las que apuntan a objetos de
+ * Storage **propiedad del alumno** (`ownerId` == segmento de dueño del path).
+ *
+ * Cierra el borrado cruzado (MEDIO 1, revisión 2026-12-08): `foto_url`, `cv_url` y
+ * `thumbnail_url` admiten por diseño URLs http(s) pegadas a mano (`CAMPOS_URL_FICHA`
+ * solo valida el esquema; convive con la subida por proxy, T32). Sin este filtro, un
+ * alumno podría pegar la URL pública del objeto de OTRO alumno (buckets públicos) y,
+ * al ejercer su olvido, provocar el borrado del archivo ajeno. Reutiliza
+ * `pathBorrableSeguro` — la misma defensa que el borrado al reemplazar (T21) — que
+ * exige bucket del tipo, dueño exacto y nombre de objeto válido (sin traversal).
+ * Función pura y testeable; no borra nada (eso lo hace `barrerArchivos`).
+ */
+export function urlsPropiasParaOlvido(
+  ownerId: string,
+  fotoUrl: string | null | undefined,
+  cvUrl: string | null | undefined,
+  thumbnails: ReadonlyArray<string | null | undefined>,
+): string[] {
+  const candidatos: Array<{ url: string | null | undefined; tipo: TipoArchivo }> = [
+    { url: fotoUrl, tipo: 'foto' },
+    { url: cvUrl, tipo: 'cv' },
+    ...thumbnails.map((url) => ({ url, tipo: 'miniatura' as TipoArchivo })),
+  ];
+  const propias: string[] = [];
+  for (const { url, tipo } of candidatos) {
+    if (typeof url === 'string' && url.length > 0 && pathBorrableSeguro(url, ownerId, tipo) !== null) {
+      propias.push(url);
+    }
+  }
+  return propias;
+}
+
 async function borrarAlumnoInterno(
   sql: Sql,
   columna: 'id' | 'user_id',
   valor: string,
   idActor: string | null,
-): Promise<boolean> {
-  const borrado = await sql.begin(async (tx) => {
-    const previas = await tx<{ id: string; user_id: string; nombre: string; edition_id: string; estado: EstadoStudent }[]>`
-      select id, user_id, nombre, edition_id, estado from "Student"
+): Promise<ResultadoOlvido> {
+  const resultado = await sql.begin(async (tx) => {
+    const previas = await tx<{ id: string; user_id: string; nombre: string; edition_id: string; estado: EstadoStudent; foto_url: string | null; cv_url: string | null }[]>`
+      select id, user_id, nombre, edition_id, estado, foto_url, cv_url from "Student"
       where ${tx(columna)} = ${valor} for update
     `;
     const previa = previas[0];
-    if (!previa) return false;
+    if (!previa) return { borrado: false, urls: [] };
+
+    // Reúne las URLs de archivos a limpiar del Storage ANTES de borrar (snapshot
+    // atómico): foto y CV del alumno + miniaturas de sus proyectos. Se filtran a
+    // objetos del PROPIO alumno (`previa.user_id`): los campos de URL admiten valores
+    // pegados a mano, así que una URL ajena no debe arrastrar el objeto de otro al
+    // barrido del olvido (MEDIO 1, revisión 2026-12-08).
+    const minis = await tx<{ thumbnail_url: string | null }[]>`
+      select thumbnail_url from "Project" where student_id = ${previa.id}
+    `;
+    const urls = urlsPropiasParaOlvido(
+      previa.user_id,
+      previa.foto_url,
+      previa.cv_url,
+      minis.map((m) => m.thumbnail_url),
+    );
 
     // Audita el borrado (snapshot sin datos sensibles) antes de eliminar.
     await registrarAuditoria(tx, {
@@ -300,18 +553,18 @@ async function borrarAlumnoInterno(
     // Borrar el usuario arrastra en cascada Student y todos sus datos
     // (proyectos, skills, idiomas, bookmarks, Reminder_state, sesiones, tokens).
     await tx`delete from "User" where id = ${previa.user_id}`;
-    return true;
+    return { borrado: true, urls };
   });
-  return borrado as boolean;
+  return resultado as ResultadoOlvido;
 }
 
 /** Derecho al olvido: borra al alumno y todos sus datos por su user_id (uso: el propio alumno). */
-export function borrarAlumnoPorUserId(sql: Sql, userId: string, idActor: string | null): Promise<boolean> {
+export function borrarAlumnoPorUserId(sql: Sql, userId: string, idActor: string | null): Promise<ResultadoOlvido> {
   return borrarAlumnoInterno(sql, 'user_id', userId, idActor);
 }
 
 /** Derecho al olvido: borra al alumno y todos sus datos por su id de Student (uso: admin). */
-export function borrarAlumnoPorId(sql: Sql, studentId: string, idActor: string | null): Promise<boolean> {
+export function borrarAlumnoPorId(sql: Sql, studentId: string, idActor: string | null): Promise<ResultadoOlvido> {
   return borrarAlumnoInterno(sql, 'id', studentId, idActor);
 }
 

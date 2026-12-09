@@ -31,7 +31,8 @@ function esUnicidad(err: unknown): boolean {
 /**
  * Alta de empresa por invitación: crea la Company, invita un usuario SOCIO y lo
  * vincula fijando `User.company_id` (1:N), de forma atómica, auditando el INSERT
- * de Company. Envía la verificación aparte (controlador).
+ * de Company y el UPDATE de vinculación del socio. Envía la verificación aparte
+ * (controlador).
  *
  * @throws {DatosInvalidosError} nombre vacío o datos de usuario inválidos.
  * @throws {EmailYaRegistradoError} email ya registrado.
@@ -65,6 +66,15 @@ export async function crearEmpresa(
         operacion: 'INSERT',
         datosNuevos: { nombre: company.nombre, es_socia: company.es_socia, contacto: company.contacto },
       });
+      // La vinculación del socio a la empresa (User.company_id) es una mutación de
+      // negocio y se audita como tal (invariante: cada mutación deja rastro).
+      await registrarAuditoria(tx, {
+        idUsuario: idActor,
+        tabla: 'User',
+        idRegistro: usuario.id,
+        operacion: 'UPDATE',
+        datosNuevos: { company_id: company.id },
+      });
       return { usuario, company };
     });
     return resultado as { usuario: UsuarioPublico; company: Company };
@@ -92,7 +102,8 @@ export interface SocioDeEmpresa {
  * `company_id` (1:N). Pensado para que un socio amplíe el equipo de su propia
  * empresa; la autorización de "su propia empresa" se resuelve en el controlador,
  * que deriva `companyId` de la sesión (nunca del cliente). Atómico; el INSERT del
- * usuario queda auditado por `insertarUsuario`.
+ * usuario queda auditado por `insertarUsuario` y la vinculación (UPDATE de
+ * `company_id`) se audita aquí.
  *
  * @throws {DatosInvalidosError} email inválido o contraseña fuera de rango.
  * @throws {EmailYaRegistradoError} email ya registrado.
@@ -110,6 +121,15 @@ export async function invitarSocio(
         idActor,
       );
       await tx`update "User" set company_id = ${datos.companyId} where id = ${u.id}`;
+      // Auditar la vinculación a la empresa (invariante: cada mutación de negocio
+      // deja rastro en Audit_log).
+      await registrarAuditoria(tx, {
+        idUsuario: idActor,
+        tabla: 'User',
+        idRegistro: u.id,
+        operacion: 'UPDATE',
+        datosNuevos: { company_id: datos.companyId },
+      });
       return u;
     });
     return usuario as UsuarioPublico;
@@ -133,6 +153,67 @@ export async function listarSociosDeEmpresa(sql: Sql, companyId: string): Promis
 export async function obtenerEmpresa(sql: Sql, id: string): Promise<Company | null> {
   const filas = await sql<Company[]>`select ${PROYECCION(sql)} from "Company" where id = ${id}`;
   return filas[0] ?? null;
+}
+
+/** Cambios admitidos al editar una empresa (todos opcionales). */
+export interface CambiosEmpresa {
+  nombre?: string;
+  contacto?: string | null;
+  es_socia?: boolean;
+}
+
+/**
+ * Edita una empresa (solo los campos presentes en `cambios`): nombre, contacto y
+ * marca de socia. Audita el UPDATE con el diff de los campos enviados. Enviar solo
+ * `es_socia` equivale a `marcarSocia`.
+ *
+ * @returns la empresa actualizada, o `null` si no existe.
+ * @throws {DatosInvalidosError} si `nombre` se envía vacío.
+ */
+export async function actualizarEmpresa(
+  sql: Sql,
+  id: string,
+  cambios: CambiosEmpresa,
+  idActor: string | null,
+): Promise<Company | null> {
+  if (cambios.nombre !== undefined && (typeof cambios.nombre !== 'string' || cambios.nombre.trim().length === 0)) {
+    throw new DatosInvalidosError('El nombre de la empresa es obligatorio.');
+  }
+  const resultado = await sql.begin(async (tx) => {
+    const previas = await tx<Company[]>`select ${PROYECCION(tx)} from "Company" where id = ${id} for update`;
+    const previa = previas[0];
+    if (!previa) return null;
+
+    const tiene = <K extends keyof CambiosEmpresa>(k: K): boolean =>
+      Object.prototype.hasOwnProperty.call(cambios, k);
+    const nombre = tiene('nombre') ? (cambios.nombre as string).trim() : previa.nombre;
+    const contacto = tiene('contacto') ? (cambios.contacto ?? null) : previa.contacto;
+    const esSocia = tiene('es_socia') ? (cambios.es_socia as boolean) : previa.es_socia;
+
+    const filas = await tx<Company[]>`
+      update "Company" set nombre = ${nombre}, contacto = ${contacto}, es_socia = ${esSocia}
+      where id = ${id} returning ${PROYECCION(tx)}
+    `;
+    const actualizada = filas[0]!;
+
+    const claves = Object.keys(cambios) as (keyof CambiosEmpresa)[];
+    const datosAnteriores: Record<string, unknown> = {};
+    const datosNuevos: Record<string, unknown> = {};
+    for (const k of claves) {
+      datosAnteriores[k] = (previa as unknown as Record<string, unknown>)[k];
+      datosNuevos[k] = (actualizada as unknown as Record<string, unknown>)[k];
+    }
+    await registrarAuditoria(tx, {
+      idUsuario: idActor,
+      tabla: 'Company',
+      idRegistro: id,
+      operacion: 'UPDATE',
+      datosAnteriores,
+      datosNuevos,
+    });
+    return actualizada;
+  });
+  return (resultado as Company | null) ?? null;
 }
 
 /**

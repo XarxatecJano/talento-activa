@@ -87,6 +87,74 @@ export async function reflejarFichaCompletada(
 }
 
 /**
+ * Campos de la ficha del alumno cuyo contenido no nulo indica que **ya la rellenó**,
+ * aunque `Student.filled_at` sea `null` por tratarse de un alumno legado anterior a
+ * la Fase 3 (cuando `filled_at` todavía no se sellaba). Fuente de verdad única de la
+ * regla "ficha con contenido" (ALTO 2): la mira tanto `tieneContenidoFicha` como el
+ * SQL de `repararReminderStatesFaltantes` (que debe cubrir exactamente estos campos).
+ */
+export const CAMPOS_CONTENIDO_FICHA = [
+  'bio',
+  'cv_url',
+  'foto_url',
+  'consent_at',
+  'linkedin',
+  'github',
+  'ubicacion',
+  'modalidad',
+  'estado_laboral',
+] as const;
+export type CampoContenidoFicha = (typeof CAMPOS_CONTENIDO_FICHA)[number];
+
+/**
+ * Campos de texto (columnas `text` de `Student`) de `CAMPOS_CONTENIDO_FICHA`: en ellos
+ * una cadena vacía o de solo espacios NO cuenta como contenido (BAJO 1, revisión
+ * 2026-12-08). El único campo no-texto es `consent_at` (`timestamptz`): su sola
+ * presencia (no nulo) ya es contenido. Fuente de verdad única compartida por la función
+ * pura `tieneContenidoFicha` y el predicado SQL de `repararReminderStatesFaltantes`.
+ */
+export const CAMPOS_TEXTO_FICHA: ReadonlySet<CampoContenidoFicha> = new Set([
+  'bio',
+  'cv_url',
+  'foto_url',
+  'linkedin',
+  'github',
+  'ubicacion',
+  'modalidad',
+  'estado_laboral',
+]);
+
+/** Campos relevantes de un `Student` para decidir si su ficha está rellena. */
+export type FilaContenidoFicha = { filled_at: unknown } & Record<CampoContenidoFicha, unknown>;
+
+/**
+ * ¿La ficha del alumno tiene **contenido**? Verdadero si cualquiera de
+ * `CAMPOS_CONTENIDO_FICHA` es no nulo; para los campos de texto, además, la cadena vacía
+ * o de solo espacios **no** cuenta (BAJO 1: una UI que guardó `bio = ''` no debe dar por
+ * rellena una ficha realmente vacía). No mira `filled_at` (es una señal aparte, ver
+ * `debeRepararseCompletado`). Función pura y testeable.
+ */
+export function tieneContenidoFicha(fila: FilaContenidoFicha): boolean {
+  return CAMPOS_CONTENIDO_FICHA.some((campo) => {
+    const valor = fila[campo];
+    if (valor == null) return false;
+    if (typeof valor === 'string') return valor.trim().length > 0;
+    return true;
+  });
+}
+
+/**
+ * ¿Debe la auto-reparación crear la fila ya como `completado`? Sí cuando el alumno
+ * tiene `filled_at` **o** contenido en la ficha (alumno legado que la rellenó antes
+ * de que `filled_at` existiera). Sin esto, el primer tick enviaría recordatorios de
+ * "completa tu ficha" y, si el alta fue hace ≥30 días, lo inactivaría indebidamente
+ * (hallazgo ALTO 2, revisión 2026-12-07). Función pura y testeable.
+ */
+export function debeRepararseCompletado(fila: FilaContenidoFicha): boolean {
+  return fila.filled_at != null || tieneContenidoFicha(fila);
+}
+
+/**
  * Auto-reparación: crea la fila `Reminder_state` que falte para cualquier `Student`
  * (p. ej. alumnos dados de alta antes de la Fase 3, o un alta cuyo `crearReminderState`
  * falló fuera de la transacción). Sin esto, un alumno sin fila quedaría fuera del
@@ -94,9 +162,15 @@ export async function reflejarFichaCompletada(
  *
  * Reglas de la fila creada:
  *  - `invited_at = Student.created_at` (arranca el reloj desde el alta).
- *  - Si el `Student` ya tenía `filled_at` (rellenó antes de que existiera el ciclo),
- *    nace ya `completado` con ese `filled_at` → no recibe recordatorios ni se inactiva.
- *  - En otro caso, nace `pendiente` con `recordatorios_enviados = 0`.
+ *  - Si el `Student` ya tenía `filled_at`, **o** su ficha ya tiene contenido
+ *    (`CAMPOS_CONTENIDO_FICHA`; alumno legado que la rellenó antes de que `filled_at`
+ *    existiera), nace ya `completado` con `filled_at = coalesce(filled_at, consent_at,
+ *    created_at)` → no recibe recordatorios ni se inactiva (backfill del ALTO 2).
+ *  - En otro caso (ficha realmente vacía), nace `pendiente` con `recordatorios_enviados = 0`.
+ *
+ * El predicado de "ficha con contenido" del SQL se construye desde
+ * `CAMPOS_CONTENIDO_FICHA` (misma fuente de verdad que `tieneContenidoFicha`), de modo
+ * que ambos no puedan divergir.
  *
  * Idempotente (`on conflict (student_id) do nothing`: solo crea las ausentes).
  * Audita cada INSERT como operación de **sistema** (`id_usuario = null`).
@@ -104,6 +178,18 @@ export async function reflejarFichaCompletada(
  * @returns el número de filas creadas.
  */
 export async function repararReminderStatesFaltantes(sql: Sql, _ahora: Date): Promise<number> {
+  // Predicado "ficha con contenido" derivado de CAMPOS_CONTENIDO_FICHA: evita que el
+  // SQL y `tieneContenidoFicha` diverjan. Se concatena con OR a `s.filled_at is not null`.
+  // En los campos de texto (CAMPOS_TEXTO_FICHA) una cadena vacía o de solo espacios no
+  // cuenta (`nullif(btrim(..), '')`), como en la función pura (BAJO 1). `consent_at`
+  // (timestamptz) no admite btrim: su sola presencia basta.
+  const completo = CAMPOS_CONTENIDO_FICHA.reduce(
+    (acc, campo) =>
+      CAMPOS_TEXTO_FICHA.has(campo)
+        ? sql`${acc} or nullif(btrim(s.${sql(campo)}), '') is not null`
+        : sql`${acc} or s.${sql(campo)} is not null`,
+    sql`s.filled_at is not null`,
+  );
   // Reintenta ante una violación de FK (código 23503): puede ocurrir si un `Student`
   // seleccionado se borra (derecho al olvido) entre el snapshot del SELECT y el
   // INSERT. En el reintento, ese alumno ya no está en `Student` y queda excluido, así
@@ -113,8 +199,13 @@ export async function repararReminderStatesFaltantes(sql: Sql, _ahora: Date): Pr
       const filas = await sql<{ student_id: string; estado: string }[]>`
         insert into "Reminder_state" (student_id, invited_at, filled_at, estado, recordatorios_enviados, last_annual_at)
         select
-          s.id, s.created_at, s.filled_at,
-          case when s.filled_at is not null then 'completado' else 'pendiente' end,
+          s.id,
+          s.created_at,
+          -- Backfill del sello: para una ficha ya rellena sin filled_at (alumno legado)
+          -- usa consent_at o, en su defecto, created_at, para que el recordatorio anual
+          -- tenga una fecha base; una ficha vacía queda con filled_at null.
+          case when (${completo}) then coalesce(s.filled_at, s.consent_at, s.created_at) else null end,
+          case when (${completo}) then 'completado' else 'pendiente' end,
           0, null
         from "Student" s
         where not exists (select 1 from "Reminder_state" rs where rs.student_id = s.id)
@@ -202,24 +293,15 @@ export async function procesarRecordatorios(
 
   for (const fila of filas) {
     if (fila.dias >= DIAS_INACTIVAR) {
-      await inactivarPorCiclo(sql, fila.student_id, null);
-      inactivados++;
+      if (await inactivarPorCiclo(sql, fila.student_id, null)) inactivados++;
       continue;
     }
 
     const hito = hitoPendiente(fila.dias, fila.recordatorios_enviados);
     if (hito === null) continue;
 
-    // Avance ATÓMICO y CONDICIONAL: solo progresa si `recordatorios_enviados`
-    // sigue por debajo del hito. Así, si otra ejecución concurrente ya avanzó este
-    // hito entre el SELECT y aquí, el update no afecta filas y NO se reenvía el
-    // email (cierra el doble envío). Primero el update, luego el envío best-effort.
-    const avanzadas = await sql<{ student_id: string }[]>`
-      update "Reminder_state" set recordatorios_enviados = ${hito}
-      where student_id = ${fila.student_id} and recordatorios_enviados < ${hito}
-      returning student_id
-    `;
-    if (avanzadas.length === 0) continue; // otra ejecución ya cubrió este hito.
+    // Avance ATÓMICO y CONDICIONAL (primero el update, luego el envío best-effort).
+    if (!(await avanzarHitoCondicional(sql, fila.student_id, hito))) continue;
     try {
       await enviador.enviarRecordatorio?.(fila.email, hito);
     } catch {
@@ -244,18 +326,63 @@ export function hitoPendiente(dias: number, recordatoriosEnviados: number): numb
 }
 
 /**
+ * Avanza el ciclo al `hito` indicado de forma ATÓMICA y CONDICIONAL: solo progresa
+ * si la fila sigue siendo candidata a recibir un recordatorio. Devuelve `true` si
+ * avanzó (hay que enviar el email) y `false` en caso contrario.
+ *
+ * El `where` protege contra dos clases de carrera entre el SELECT del tick y este
+ * update: (a) `recordatorios_enviados < hito` cierra el doble envío si otra
+ * ejecución concurrente ya cubrió el hito; (b) `estado = 'pendiente' and filled_at
+ * is null` evita recordar a quien **completó su ficha** justo después del SELECT
+ * (MEDIO 4): el UPDATE no afecta filas y no se reenvía.
+ */
+export async function avanzarHitoCondicional(
+  sql: Sql,
+  studentId: string,
+  hito: number,
+): Promise<boolean> {
+  const avanzadas = await sql<{ student_id: string }[]>`
+    update "Reminder_state" set recordatorios_enviados = ${hito}
+    where student_id = ${studentId}
+      and recordatorios_enviados < ${hito}
+      and estado = 'pendiente'
+      and filled_at is null
+    returning student_id
+  `;
+  return avanzadas.length > 0;
+}
+
+/**
  * Marca un alumno como inactivo por vencimiento del ciclo (sin rellenar a los ≥30
  * días): `Student.estado = 'inactivo'` y `Reminder_state.estado = 'inactivo'`, en
  * una transacción, auditando el cambio de estado del alumno. Self-contained (no
  * depende de `student.ts`) para evitar dependencias circulares.
+ *
+ * Re-verifica dentro de la transacción (`for update`) que el ciclo sigue
+ * `pendiente`: si el alumno **completó su ficha** entre el SELECT del tick y aquí
+ * (MEDIO 4), aborta sin inactivar — así no se oculta del escaparate a quien acaba
+ * de completar. Devuelve `true` si inactivó, `false` si abortó (completado, ya
+ * inactivo o inexistente).
  */
-async function inactivarPorCiclo(sql: Sql, studentId: string, idActor: string | null): Promise<void> {
-  await sql.begin(async (tx) => {
+export async function inactivarPorCiclo(
+  sql: Sql,
+  studentId: string,
+  idActor: string | null,
+): Promise<boolean> {
+  return await sql.begin(async (tx) => {
+    // Bloquea y re-verifica el estado del ciclo: solo se inactiva lo que sigue
+    // pendiente (no un completado concurrente ni una fila ya inactivada).
+    const ciclos = await tx<{ estado: string }[]>`
+      select estado from "Reminder_state" where student_id = ${studentId} for update
+    `;
+    const ciclo = ciclos[0];
+    if (!ciclo || ciclo.estado !== 'pendiente') return false;
+
     const previas = await tx<{ estado: string }[]>`
       select estado from "Student" where id = ${studentId} for update
     `;
     const previa = previas[0];
-    if (!previa) return;
+    if (!previa) return false;
 
     if (previa.estado !== 'inactivo') {
       await tx`update "Student" set estado = 'inactivo' where id = ${studentId}`;
@@ -269,6 +396,7 @@ async function inactivarPorCiclo(sql: Sql, studentId: string, idActor: string | 
       });
     }
     await tx`update "Reminder_state" set estado = 'inactivo' where student_id = ${studentId}`;
+    return true;
   });
 }
 

@@ -167,6 +167,39 @@ export function pathDesdeUrl(url: string | null | undefined): string | null {
   return path.length > 0 ? path : null;
 }
 
+/**
+ * Borrado **best-effort** de los objetos de Storage de una lista de URLs guardadas
+ * (foto, CV y miniaturas de un alumno). Deriva el path de cada URL con `pathDesdeUrl`
+ * — que devuelve `null` para URLs externas/antiguas o vacías, por lo que se ignoran —
+ * y borra cada objeto tragándose los errores: la limpieza no debe revertir ni abortar
+ * la operación de negocio que la dispara (el derecho al olvido, ya consumado en BD).
+ *
+ * Cierra el ALTO 1 (revisión 2026-12-07): en buckets públicos, un objeto no borrado
+ * queda accesible indefinidamente por su URL (el CV es dato personal sensible), un
+ * incumplimiento del derecho al olvido. A diferencia del borrado al reemplazar
+ * archivo, aquí NO se exige `pathBorrableSeguro`: el dueño ya se conoce porque las
+ * URLs provienen de las propias filas del alumno que se está borrando.
+ *
+ * @returns el número de objetos efectivamente borrados.
+ */
+export async function barrerArchivos(
+  almacenamiento: Almacenamiento,
+  urls: ReadonlyArray<string | null | undefined>,
+): Promise<number> {
+  let borrados = 0;
+  for (const url of urls) {
+    const path = pathDesdeUrl(url);
+    if (!path) continue;
+    try {
+      await almacenamiento.borrar(path);
+      borrados++;
+    } catch {
+      /* best-effort: un fallo de borrado no revierte el olvido ya consumado en BD */
+    }
+  }
+  return borrados;
+}
+
 /** Entrada almacenada por el doble en memoria. */
 export interface ArchivoMemoria {
   contentType: string;
