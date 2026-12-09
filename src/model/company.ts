@@ -155,6 +155,67 @@ export async function obtenerEmpresa(sql: Sql, id: string): Promise<Company | nu
   return filas[0] ?? null;
 }
 
+/** Cambios admitidos al editar una empresa (todos opcionales). */
+export interface CambiosEmpresa {
+  nombre?: string;
+  contacto?: string | null;
+  es_socia?: boolean;
+}
+
+/**
+ * Edita una empresa (solo los campos presentes en `cambios`): nombre, contacto y
+ * marca de socia. Audita el UPDATE con el diff de los campos enviados. Enviar solo
+ * `es_socia` equivale a `marcarSocia`.
+ *
+ * @returns la empresa actualizada, o `null` si no existe.
+ * @throws {DatosInvalidosError} si `nombre` se envía vacío.
+ */
+export async function actualizarEmpresa(
+  sql: Sql,
+  id: string,
+  cambios: CambiosEmpresa,
+  idActor: string | null,
+): Promise<Company | null> {
+  if (cambios.nombre !== undefined && (typeof cambios.nombre !== 'string' || cambios.nombre.trim().length === 0)) {
+    throw new DatosInvalidosError('El nombre de la empresa es obligatorio.');
+  }
+  const resultado = await sql.begin(async (tx) => {
+    const previas = await tx<Company[]>`select ${PROYECCION(tx)} from "Company" where id = ${id} for update`;
+    const previa = previas[0];
+    if (!previa) return null;
+
+    const tiene = <K extends keyof CambiosEmpresa>(k: K): boolean =>
+      Object.prototype.hasOwnProperty.call(cambios, k);
+    const nombre = tiene('nombre') ? (cambios.nombre as string).trim() : previa.nombre;
+    const contacto = tiene('contacto') ? (cambios.contacto ?? null) : previa.contacto;
+    const esSocia = tiene('es_socia') ? (cambios.es_socia as boolean) : previa.es_socia;
+
+    const filas = await tx<Company[]>`
+      update "Company" set nombre = ${nombre}, contacto = ${contacto}, es_socia = ${esSocia}
+      where id = ${id} returning ${PROYECCION(tx)}
+    `;
+    const actualizada = filas[0]!;
+
+    const claves = Object.keys(cambios) as (keyof CambiosEmpresa)[];
+    const datosAnteriores: Record<string, unknown> = {};
+    const datosNuevos: Record<string, unknown> = {};
+    for (const k of claves) {
+      datosAnteriores[k] = (previa as unknown as Record<string, unknown>)[k];
+      datosNuevos[k] = (actualizada as unknown as Record<string, unknown>)[k];
+    }
+    await registrarAuditoria(tx, {
+      idUsuario: idActor,
+      tabla: 'Company',
+      idRegistro: id,
+      operacion: 'UPDATE',
+      datosAnteriores,
+      datosNuevos,
+    });
+    return actualizada;
+  });
+  return (resultado as Company | null) ?? null;
+}
+
 /**
  * Marca/desmarca una empresa como socia y audita el UPDATE.
  * @returns la empresa actualizada, o `null` si no existe.

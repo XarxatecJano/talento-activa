@@ -81,6 +81,83 @@ export async function listarCatalogo(sql: Sql, cfg: CatalogoConfig): Promise<Ite
 }
 
 /**
+ * Renombra un item de catálogo (ADMIN) y audita el UPDATE.
+ * @returns el item actualizado, o `null` si no existe.
+ * @throws {DatosInvalidosError} nombre vacío.
+ * @throws {RecursoDuplicadoError} el nuevo nombre ya existe (unique).
+ */
+export async function renombrarItemCatalogo(
+  sql: Sql,
+  cfg: CatalogoConfig,
+  id: string,
+  nombre: string,
+  idActor: string | null,
+): Promise<ItemCatalogo | null> {
+  const limpio = nombre.trim();
+  if (limpio.length === 0) throw new DatosInvalidosError('El nombre es obligatorio.');
+  try {
+    const resultado = await sql.begin(async (tx) => {
+      const previas = await tx<ItemCatalogo[]>`
+        select id, nombre from ${tx(cfg.tabla)} where id = ${id} for update
+      `;
+      const previa = previas[0];
+      if (!previa) return null;
+
+      const filas = await tx<ItemCatalogo[]>`
+        update ${tx(cfg.tabla)} set nombre = ${limpio} where id = ${id} returning id, nombre
+      `;
+      await registrarAuditoria(tx, {
+        idUsuario: idActor,
+        tabla: cfg.tabla,
+        idRegistro: id,
+        operacion: 'UPDATE',
+        datosAnteriores: { nombre: previa.nombre },
+        datosNuevos: { nombre: limpio },
+      });
+      return filas[0]!;
+    });
+    return (resultado as ItemCatalogo | null) ?? null;
+  } catch (err) {
+    if (esUnicidad(err)) throw new RecursoDuplicadoError('El elemento ya existe');
+    throw err;
+  }
+}
+
+/**
+ * Borra un item de catálogo (ADMIN) **en cascada**: dentro de una transacción borra
+ * primero las filas de la tabla puente (`Skill_student_rel`/`Language_student_rel`)
+ * y luego el item, y audita el DELETE (con el nombre y el nº de asociaciones
+ * borradas en `datos_anteriores`).
+ * @returns `true` si existía y se borró; `false` si no existe.
+ */
+export async function borrarItemCatalogoEnCascada(
+  sql: Sql,
+  cfg: CatalogoConfig,
+  id: string,
+  idActor: string | null,
+): Promise<boolean> {
+  const borrado = await sql.begin(async (tx) => {
+    const previas = await tx<ItemCatalogo[]>`
+      select id, nombre from ${tx(cfg.tabla)} where id = ${id} for update
+    `;
+    const previa = previas[0];
+    if (!previa) return false;
+
+    const rel = await tx`delete from ${tx(cfg.rel)} where ${tx(cfg.fk)} = ${id}`;
+    await tx`delete from ${tx(cfg.tabla)} where id = ${id}`;
+    await registrarAuditoria(tx, {
+      idUsuario: idActor,
+      tabla: cfg.tabla,
+      idRegistro: id,
+      operacion: 'DELETE',
+      datosAnteriores: { nombre: previa.nombre, asociaciones_borradas: rel.count },
+    });
+    return true;
+  });
+  return borrado as boolean;
+}
+
+/**
  * Asocia (o actualiza el nivel de) un item de catálogo al alumno dueño. Upsert
  * sobre la tabla puente; audita el cambio.
  * @throws {DatosInvalidosError} si el nivel no es válido.

@@ -134,8 +134,9 @@ de alta ediciones, alumnos y empresas.
 - **Sin email configurado** = invitados no verificables (ver paso 2).
 - **Datos de demo**: `npm run seed-demo` es solo para la BD de **desarrollo**; no
   lo ejecutes contra producción.
-- **Listado de alumnos para admin**: la API aún no lo expone (el panel gestiona por
-  alta + acciones por id). Es una tarea de backend pendiente.
+- **Listado de alumnos para admin**: expuesto en `GET /api/alumnos` (solo ADMIN),
+  con filtros opcionales `?q=` (nombre/email) y `?edicion=`. El admin ve todos los
+  alumnos sin filtro de privacidad ni de consentimiento.
 
 ---
 

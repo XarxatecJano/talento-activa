@@ -288,6 +288,14 @@
     "tests/model/company-vinculo-audit.test.ts": {
       "sha256": "d6a3ad0f765bd486ef2b5dfba4973528dbbe014feb86524bf6f06aaa92965035",
       "lockedAt": "2026-12-09T20:10:27.086Z"
+    },
+    "tests/model/admin-edit.test.ts": {
+      "sha256": "c6b9a8b431f72f86238a6264a8af137d5dbd68dfc4002b1f0eb57c806467e2a5",
+      "lockedAt": "2026-12-09T22:08:06.679Z"
+    },
+    "tests/controller/admin-edit.test.ts": {
+      "sha256": "44ff304ee4a03845f656ad29d864a11d0d55b3777f70c2d84ed158559d0a9b65",
+      "lockedAt": "2026-12-09T22:08:06.692Z"
     }
   }
 }
