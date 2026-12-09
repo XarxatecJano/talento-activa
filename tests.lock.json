@@ -280,6 +280,10 @@
     "tests/controller/rate-limit.test.ts": {
       "sha256": "fc899270dd57ed2739eee0f48863ea5398f71a1467c77e395e5d58f530b2368e",
       "lockedAt": "2026-12-09T09:13:53.914Z"
+    },
+    "tests/model/recordatorios-carrera.test.ts": {
+      "sha256": "d71347fc7c2701fd91d3cc49aeb0d0e4f756948e967ba735f6a59ce2a6b5caff",
+      "lockedAt": "2026-12-09T19:16:04.335Z"
     }
   }
 }

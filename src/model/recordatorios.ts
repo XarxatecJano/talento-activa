@@ -293,24 +293,15 @@ export async function procesarRecordatorios(
 
   for (const fila of filas) {
     if (fila.dias >= DIAS_INACTIVAR) {
-      await inactivarPorCiclo(sql, fila.student_id, null);
-      inactivados++;
+      if (await inactivarPorCiclo(sql, fila.student_id, null)) inactivados++;
       continue;
     }
 
     const hito = hitoPendiente(fila.dias, fila.recordatorios_enviados);
     if (hito === null) continue;
 
-    // Avance ATÓMICO y CONDICIONAL: solo progresa si `recordatorios_enviados`
-    // sigue por debajo del hito. Así, si otra ejecución concurrente ya avanzó este
-    // hito entre el SELECT y aquí, el update no afecta filas y NO se reenvía el
-    // email (cierra el doble envío). Primero el update, luego el envío best-effort.
-    const avanzadas = await sql<{ student_id: string }[]>`
-      update "Reminder_state" set recordatorios_enviados = ${hito}
-      where student_id = ${fila.student_id} and recordatorios_enviados < ${hito}
-      returning student_id
-    `;
-    if (avanzadas.length === 0) continue; // otra ejecución ya cubrió este hito.
+    // Avance ATÓMICO y CONDICIONAL (primero el update, luego el envío best-effort).
+    if (!(await avanzarHitoCondicional(sql, fila.student_id, hito))) continue;
     try {
       await enviador.enviarRecordatorio?.(fila.email, hito);
     } catch {
@@ -335,18 +326,63 @@ export function hitoPendiente(dias: number, recordatoriosEnviados: number): numb
 }
 
 /**
+ * Avanza el ciclo al `hito` indicado de forma ATÓMICA y CONDICIONAL: solo progresa
+ * si la fila sigue siendo candidata a recibir un recordatorio. Devuelve `true` si
+ * avanzó (hay que enviar el email) y `false` en caso contrario.
+ *
+ * El `where` protege contra dos clases de carrera entre el SELECT del tick y este
+ * update: (a) `recordatorios_enviados < hito` cierra el doble envío si otra
+ * ejecución concurrente ya cubrió el hito; (b) `estado = 'pendiente' and filled_at
+ * is null` evita recordar a quien **completó su ficha** justo después del SELECT
+ * (MEDIO 4): el UPDATE no afecta filas y no se reenvía.
+ */
+export async function avanzarHitoCondicional(
+  sql: Sql,
+  studentId: string,
+  hito: number,
+): Promise<boolean> {
+  const avanzadas = await sql<{ student_id: string }[]>`
+    update "Reminder_state" set recordatorios_enviados = ${hito}
+    where student_id = ${studentId}
+      and recordatorios_enviados < ${hito}
+      and estado = 'pendiente'
+      and filled_at is null
+    returning student_id
+  `;
+  return avanzadas.length > 0;
+}
+
+/**
  * Marca un alumno como inactivo por vencimiento del ciclo (sin rellenar a los ≥30
  * días): `Student.estado = 'inactivo'` y `Reminder_state.estado = 'inactivo'`, en
  * una transacción, auditando el cambio de estado del alumno. Self-contained (no
  * depende de `student.ts`) para evitar dependencias circulares.
+ *
+ * Re-verifica dentro de la transacción (`for update`) que el ciclo sigue
+ * `pendiente`: si el alumno **completó su ficha** entre el SELECT del tick y aquí
+ * (MEDIO 4), aborta sin inactivar — así no se oculta del escaparate a quien acaba
+ * de completar. Devuelve `true` si inactivó, `false` si abortó (completado, ya
+ * inactivo o inexistente).
  */
-async function inactivarPorCiclo(sql: Sql, studentId: string, idActor: string | null): Promise<void> {
-  await sql.begin(async (tx) => {
+export async function inactivarPorCiclo(
+  sql: Sql,
+  studentId: string,
+  idActor: string | null,
+): Promise<boolean> {
+  return await sql.begin(async (tx) => {
+    // Bloquea y re-verifica el estado del ciclo: solo se inactiva lo que sigue
+    // pendiente (no un completado concurrente ni una fila ya inactivada).
+    const ciclos = await tx<{ estado: string }[]>`
+      select estado from "Reminder_state" where student_id = ${studentId} for update
+    `;
+    const ciclo = ciclos[0];
+    if (!ciclo || ciclo.estado !== 'pendiente') return false;
+
     const previas = await tx<{ estado: string }[]>`
       select estado from "Student" where id = ${studentId} for update
     `;
     const previa = previas[0];
-    if (!previa) return;
+    if (!previa) return false;
 
     if (previa.estado !== 'inactivo') {
       await tx`update "Student" set estado = 'inactivo' where id = ${studentId}`;
@@ -360,6 +396,7 @@ async function inactivarPorCiclo(sql: Sql, studentId: string, idActor: string | 
       });
     }
     await tx`update "Reminder_state" set estado = 'inactivo' where student_id = ${studentId}`;
+    return true;
   });
 }
 
