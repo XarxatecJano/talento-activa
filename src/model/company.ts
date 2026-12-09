@@ -31,7 +31,8 @@ function esUnicidad(err: unknown): boolean {
 /**
  * Alta de empresa por invitación: crea la Company, invita un usuario SOCIO y lo
  * vincula fijando `User.company_id` (1:N), de forma atómica, auditando el INSERT
- * de Company. Envía la verificación aparte (controlador).
+ * de Company y el UPDATE de vinculación del socio. Envía la verificación aparte
+ * (controlador).
  *
  * @throws {DatosInvalidosError} nombre vacío o datos de usuario inválidos.
  * @throws {EmailYaRegistradoError} email ya registrado.
@@ -65,6 +66,15 @@ export async function crearEmpresa(
         operacion: 'INSERT',
         datosNuevos: { nombre: company.nombre, es_socia: company.es_socia, contacto: company.contacto },
       });
+      // La vinculación del socio a la empresa (User.company_id) es una mutación de
+      // negocio y se audita como tal (invariante: cada mutación deja rastro).
+      await registrarAuditoria(tx, {
+        idUsuario: idActor,
+        tabla: 'User',
+        idRegistro: usuario.id,
+        operacion: 'UPDATE',
+        datosNuevos: { company_id: company.id },
+      });
       return { usuario, company };
     });
     return resultado as { usuario: UsuarioPublico; company: Company };
@@ -92,7 +102,8 @@ export interface SocioDeEmpresa {
  * `company_id` (1:N). Pensado para que un socio amplíe el equipo de su propia
  * empresa; la autorización de "su propia empresa" se resuelve en el controlador,
  * que deriva `companyId` de la sesión (nunca del cliente). Atómico; el INSERT del
- * usuario queda auditado por `insertarUsuario`.
+ * usuario queda auditado por `insertarUsuario` y la vinculación (UPDATE de
+ * `company_id`) se audita aquí.
  *
  * @throws {DatosInvalidosError} email inválido o contraseña fuera de rango.
  * @throws {EmailYaRegistradoError} email ya registrado.
@@ -110,6 +121,15 @@ export async function invitarSocio(
         idActor,
       );
       await tx`update "User" set company_id = ${datos.companyId} where id = ${u.id}`;
+      // Auditar la vinculación a la empresa (invariante: cada mutación de negocio
+      // deja rastro en Audit_log).
+      await registrarAuditoria(tx, {
+        idUsuario: idActor,
+        tabla: 'User',
+        idRegistro: u.id,
+        operacion: 'UPDATE',
+        datosNuevos: { company_id: datos.companyId },
+      });
       return u;
     });
     return usuario as UsuarioPublico;

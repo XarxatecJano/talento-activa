@@ -284,6 +284,10 @@
     "tests/model/recordatorios-carrera.test.ts": {
       "sha256": "d71347fc7c2701fd91d3cc49aeb0d0e4f756948e967ba735f6a59ce2a6b5caff",
       "lockedAt": "2026-12-09T19:16:04.335Z"
+    },
+    "tests/model/company-vinculo-audit.test.ts": {
+      "sha256": "d6a3ad0f765bd486ef2b5dfba4973528dbbe014feb86524bf6f06aaa92965035",
+      "lockedAt": "2026-12-09T20:10:27.086Z"
     }
   }
 }
