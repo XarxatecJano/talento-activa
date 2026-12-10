@@ -232,6 +232,7 @@ import { enviadorNoop, type EnviadorEmail } from './email.js';
 import { crearLimitadorTasa, ipParaLimite, type LimitadorTasa } from './rate-limit.js';
 import {
   validarArchivo,
+  validarContenidoArchivo,
   pathBorrableSeguro,
   barrerArchivos,
   crearAlmacenamientoMemoria,
@@ -703,6 +704,7 @@ export function crearApp(sql: Sql, opciones: OpcionesApp = {}): Hono<AppEnv> {
         if (!archivo) return c.json({ error: 'Datos no válidos' }, 400);
         try {
           validarArchivo(tipo, archivo.contentType, archivo.datos.length);
+          validarContenidoArchivo(archivo.contentType, archivo.datos);
         } catch (err) {
           if (err instanceof DatosInvalidosError) return c.json({ error: err.message }, 400);
           throw err;
@@ -943,6 +945,7 @@ export function crearApp(sql: Sql, opciones: OpcionesApp = {}): Hono<AppEnv> {
       if (!archivo) return c.json({ error: 'Datos no válidos' }, 400);
       try {
         validarArchivo('miniatura', archivo.contentType, archivo.datos.length);
+        validarContenidoArchivo(archivo.contentType, archivo.datos);
       } catch (err) {
         if (err instanceof DatosInvalidosError) return c.json({ error: err.message }, 400);
         throw err;

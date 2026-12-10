@@ -308,6 +308,10 @@
     "tests/model/storage-paths.test.ts": {
       "sha256": "b95cf2ecda402d38c8d76279a1a1c330c8ab055538f4759fd6f1005ef5f96472",
       "lockedAt": "2026-12-10T07:09:36.410Z"
+    },
+    "tests/controller/storage-magic-bytes.test.ts": {
+      "sha256": "09f609735a44356b1d25e3c5daf3662975178b28d2f3eff6cbb672cc798dce93",
+      "lockedAt": "2026-12-10T10:09:25.663Z"
     }
   }
 }
