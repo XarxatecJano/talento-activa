@@ -6,7 +6,7 @@ import { registrarAuditoria } from './audit.js';
 import { reflejarFichaCompletada } from './recordatorios.js';
 import { validarUrlOpcional } from './project.js';
 import { DatosInvalidosError, EmailYaRegistradoError } from './errors.js';
-import { pathBorrableSeguro, type TipoArchivo } from '../controller/storage.js';
+import { pathBorrableSeguro, type TipoArchivo } from './storage-paths.js';
 
 const UNIQUE_VIOLATION = '23505';
 const FOREIGN_KEY_VIOLATION = '23503';
