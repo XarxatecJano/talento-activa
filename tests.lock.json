@@ -296,6 +296,10 @@
     "tests/controller/admin-edit.test.ts": {
       "sha256": "44ff304ee4a03845f656ad29d864a11d0d55b3777f70c2d84ed158559d0a9b65",
       "lockedAt": "2026-12-09T22:08:06.692Z"
+    },
+    "tests/model/admin-credenciales-invalidacion.test.ts": {
+      "sha256": "4884f34363191abd5dd746529273fa7e294f338e5765673cbd7494aec2fa6a15",
+      "lockedAt": "2026-12-10T05:06:41.761Z"
     }
   }
 }

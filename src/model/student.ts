@@ -322,6 +322,11 @@ export async function cambiarEmailAlumno(
       if (!fila) return 'sin-alumno' as const;
 
       await tx`update "User" set email = ${email}, email_verified = false where id = ${fila.user_id}`;
+      // Invalida los tokens de verificación previos no usados (un enlace vigente a
+      // la vez): el token viejo se envió al email ANTIGUO; quien controle ese buzón
+      // no debe poder verificar el email nuevo. Misma regla que
+      // `prepararReenvioVerificacion`. El token nuevo lo crea el controlador.
+      await tx`delete from "Email_verification_token" where user_id = ${fila.user_id} and used_at is null`;
       await registrarAuditoria(tx, {
         idUsuario: idActor,
         tabla: 'User',
@@ -364,6 +369,10 @@ export async function cambiarPasswordAlumno(
     await tx`
       update "User" set password_hash = ${nuevoHash}, must_change_password = true where id = ${fila.user_id}
     `;
+    // Cierra TODAS las sesiones del alumno: el reseteo por el admin atiende cuentas
+    // comprometidas, así que no hay "sesión actual" que conservar (como en
+    // `restablecerPassword`). Sin auditar (plomería de auth, decisión 2026-11-26).
+    await tx`delete from "Session" where user_id = ${fila.user_id}`;
     await registrarAuditoria(tx, {
       idUsuario: idActor,
       tabla: 'User',
