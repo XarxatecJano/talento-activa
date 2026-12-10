@@ -229,7 +229,7 @@ import { bodyLimit } from 'hono/body-limit';
 import { timingSafeEqual } from 'node:crypto';
 import { crearReminderState, procesarRecordatorios, procesarRecordatoriosAnuales } from '../model/recordatorios.js';
 import { enviadorNoop, type EnviadorEmail } from './email.js';
-import { crearLimitadorTasa, type LimitadorTasa } from './rate-limit.js';
+import { crearLimitadorTasa, ipParaLimite, type LimitadorTasa } from './rate-limit.js';
 import {
   validarArchivo,
   pathBorrableSeguro,
@@ -304,11 +304,16 @@ export function crearApp(sql: Sql, opciones: OpcionesApp = {}): Hono<AppEnv> {
     opciones.limitadorEmail ?? crearLimitadorTasa({ max: 3, ventanaMs: 60 * 60 * 1000 });
   /**
    * Clave de limitación por `ip:email` (email normalizado como en BD: `lower(trim)`).
-   * La IP sale de `x-forwarded-for` (primer salto); sin cabecera → `sin-ip` (p. ej.
-   * en tests o invocación directa). No revela nada al cliente: solo es la clave interna.
+   * La IP se deriva de cabeceras de confianza vía `ipParaLimite` (MENOR 1, revisión
+   * 2026-12-09): `x-real-ip` o el ÚLTIMO salto de `x-forwarded-for`, nunca el primero
+   * (espoofeable por el cliente). Sin cabecera → `sin-ip` (tests o invocación directa).
+   * No revela nada al cliente: solo es la clave interna.
    */
   const claveEmail = (c: Context<AppEnv>, email: string): string => {
-    const ip = c.req.header('x-forwarded-for')?.split(',')[0]?.trim() || 'sin-ip';
+    const ip = ipParaLimite({
+      xForwardedFor: c.req.header('x-forwarded-for'),
+      xRealIp: c.req.header('x-real-ip'),
+    });
     return `${ip}:${email.trim().toLowerCase()}`;
   };
   const app = new Hono<AppEnv>();

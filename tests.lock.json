@@ -300,6 +300,10 @@
     "tests/model/admin-credenciales-invalidacion.test.ts": {
       "sha256": "4884f34363191abd5dd746529273fa7e294f338e5765673cbd7494aec2fa6a15",
       "lockedAt": "2026-12-10T05:06:41.761Z"
+    },
+    "tests/controller/rate-limit-poda.test.ts": {
+      "sha256": "66d61905662b04d3f9e4707e75e45dd7009a2d8c258263943fd4b85a0000b99c",
+      "lockedAt": "2026-12-10T06:09:17.177Z"
     }
   }
 }

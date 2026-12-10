@@ -24,6 +24,12 @@ export interface LimitadorTasa {
    * expira en función de los intentos permitidos, no de los rechazados.
    */
   permite(clave: string, ahora: number): boolean;
+  /**
+   * Número de claves con marcas en memoria. Diagnóstico/observabilidad de la poda
+   * global (MENOR 1, revisión 2026-12-09): permite comprobar que el mapa no crece
+   * sin límite en un proceso de larga vida.
+   */
+  tamano(): number;
 }
 
 /** Parámetros del limitador. */
@@ -32,6 +38,41 @@ export interface OpcionesLimitador {
   max: number;
   /** Duración de la ventana deslizante, en milisegundos. */
   ventanaMs: number;
+  /**
+   * Tope de claves en memoria a partir del cual, antes de crear una clave nueva, se
+   * barren las inactivas (sin marcas vigentes). Evita el crecimiento ilimitado del
+   * mapa en un proceso de larga vida (MENOR 1, revisión 2026-12-09). Por defecto 10.000.
+   */
+  maxClaves?: number;
+}
+
+/**
+ * Deriva la IP usada como clave de limitación a partir de cabeceras **de confianza**
+ * (MENOR 1, revisión 2026-12-09).
+ *
+ * El primer salto de `x-forwarded-for` lo controla el cliente (detrás de un proxy que
+ * **añade** en vez de sobrescribir, rotar valores falsos regeneraría la clave y
+ * anularía el límite). Por eso: se prefiere `x-real-ip` (valor único que pone el proxy
+ * propio / la plataforma); si no existe, se toma el **último** salto no vacío de
+ * `x-forwarded-for` (el que añade el proxy más cercano). Sin ninguna, el centinela
+ * `sin-ip` (tests o invocación directa).
+ *
+ * **Supuesto de despliegue:** el servicio corre detrás de un proxy de confianza que
+ * sobrescribe `x-forwarded-for` o le añade la IP real del cliente al final (y/o fija
+ * `x-real-ip`). En despliegues con cabecera específica (p. ej. `x-vercel-forwarded-for`)
+ * basta con mapearla a `xRealIp` en el controlador.
+ */
+export function ipParaLimite(headers: {
+  xForwardedFor?: string | null;
+  xRealIp?: string | null;
+}): string {
+  const real = headers.xRealIp?.trim();
+  if (real) return real;
+  const saltos = (headers.xForwardedFor ?? '')
+    .split(',')
+    .map((s) => s.trim())
+    .filter((s) => s.length > 0);
+  return saltos.at(-1) ?? 'sin-ip';
 }
 
 /**
@@ -41,7 +82,23 @@ export interface OpcionesLimitador {
  */
 export function crearLimitadorTasa(opciones: OpcionesLimitador): LimitadorTasa {
   const { max, ventanaMs } = opciones;
+  const maxClaves = opciones.maxClaves ?? 10_000;
   const registros = new Map<string, number[]>();
+
+  /**
+   * Poda global barata (MENOR 1, revisión 2026-12-09): recorre el mapa y elimina las
+   * claves sin marcas vigentes en la ventana (las demás quedan ya recortadas). Se
+   * invoca solo al rozar `maxClaves`, así que su coste O(n) queda amortizado.
+   */
+  const podarInactivas = (ahora: number) => {
+    const desde = ahora - ventanaMs;
+    for (const [clave, marcas] of registros) {
+      const vigentes = marcas.filter((t) => t > desde);
+      if (vigentes.length === 0) registros.delete(clave);
+      else registros.set(clave, vigentes);
+    }
+  };
+
   return {
     permite(clave, ahora) {
       const desde = ahora - ventanaMs;
@@ -50,9 +107,17 @@ export function crearLimitadorTasa(opciones: OpcionesLimitador): LimitadorTasa {
         registros.set(clave, vigentes); // poda; no añade el denegado (no alarga el bloqueo)
         return false;
       }
+      // Antes de crear una clave NUEVA, si el mapa roza el tope barre las inactivas
+      // para no acumular entradas para siempre en un proceso de larga vida.
+      if (!registros.has(clave) && registros.size >= maxClaves) {
+        podarInactivas(ahora);
+      }
       vigentes.push(ahora);
       registros.set(clave, vigentes);
       return true;
+    },
+    tamano() {
+      return registros.size;
     },
   };
 }
