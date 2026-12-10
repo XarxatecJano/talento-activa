@@ -180,13 +180,18 @@ export function debeRepararseCompletado(fila: FilaContenidoFicha): boolean {
 export async function repararReminderStatesFaltantes(sql: Sql, _ahora: Date): Promise<number> {
   // Predicado "ficha con contenido" derivado de CAMPOS_CONTENIDO_FICHA: evita que el
   // SQL y `tieneContenidoFicha` diverjan. Se concatena con OR a `s.filled_at is not null`.
-  // En los campos de texto (CAMPOS_TEXTO_FICHA) una cadena vacía o de solo espacios no
-  // cuenta (`nullif(btrim(..), '')`), como en la función pura (BAJO 1). `consent_at`
-  // (timestamptz) no admite btrim: su sola presencia basta.
+  // En los campos de texto (CAMPOS_TEXTO_FICHA) una cadena vacía o de solo blancos no
+  // cuenta (`nullif(btrim(.., E' \t\n\r\f\v'), '')`), como la función pura (`trim()`):
+  // `btrim` sin segundo argumento solo elimina el espacio ASCII, así que un `bio = '\t'`
+  // (u otro blanco no-espacio) contaba como contenido en SQL pero no en JS (BAJO 1,
+  // revisión 2026-12-09). Se iguala el set de blancos ASCII; los blancos Unicode raros
+  // (NBSP, etc.) quedan como asimetría residual aceptada (la fuente de verdad sigue
+  // siendo `tieneContenidoFicha`). `consent_at` (timestamptz) no admite btrim: su sola
+  // presencia basta.
   const completo = CAMPOS_CONTENIDO_FICHA.reduce(
     (acc, campo) =>
       CAMPOS_TEXTO_FICHA.has(campo)
-        ? sql`${acc} or nullif(btrim(s.${sql(campo)}), '') is not null`
+        ? sql`${acc} or nullif(btrim(s.${sql(campo)}, E' \t\n\r\f\v'), '') is not null`
         : sql`${acc} or s.${sql(campo)} is not null`,
     sql`s.filled_at is not null`,
   );

@@ -312,6 +312,10 @@
     "tests/controller/storage-magic-bytes.test.ts": {
       "sha256": "09f609735a44356b1d25e3c5daf3662975178b28d2f3eff6cbb672cc798dce93",
       "lockedAt": "2026-12-10T10:09:25.663Z"
+    },
+    "tests/model/reparar-reminder-blancos.test.ts": {
+      "sha256": "d5249620ad6c1f94f2c280393807664da86f875a7f074032e6ec7f34fb9e9534",
+      "lockedAt": "2026-12-10T19:12:14.800Z"
     }
   }
 }
