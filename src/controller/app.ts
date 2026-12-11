@@ -229,7 +229,7 @@ import { bodyLimit } from 'hono/body-limit';
 import { timingSafeEqual } from 'node:crypto';
 import { crearReminderState, procesarRecordatorios, procesarRecordatoriosAnuales } from '../model/recordatorios.js';
 import { enviadorNoop, type EnviadorEmail } from './email.js';
-import { crearLimitadorTasa, ipParaLimite, type LimitadorTasa } from './rate-limit.js';
+import { crearLimitadorTasa, ipParaLimite, type LimitadorTasa, type EstrategiaIp } from './rate-limit.js';
 import {
   validarArchivo,
   validarContenidoArchivo,
@@ -310,11 +310,20 @@ export function crearApp(sql: Sql, opciones: OpcionesApp = {}): Hono<AppEnv> {
    * (espoofeable por el cliente). Sin cabecera → `sin-ip` (tests o invocación directa).
    * No revela nada al cliente: solo es la clave interna.
    */
+  // Estrategia de IP de confianza configurable por entorno (BAJO 1, revisión
+  // 2026-12-10): en Vercel el borde fija `x-real-ip`, así que el defecto la prefiere.
+  // Donde el proxy NO la controle, `RATE_LIMIT_IP_HEADER=xff-last` ignora `x-real-ip`
+  // y usa solo el último salto de `x-forwarded-for`.
+  const estrategiaIp: EstrategiaIp =
+    (process.env.RATE_LIMIT_IP_HEADER?.trim() === 'xff-last') ? 'xff-last' : 'x-real-ip';
   const claveEmail = (c: Context<AppEnv>, email: string): string => {
-    const ip = ipParaLimite({
-      xForwardedFor: c.req.header('x-forwarded-for'),
-      xRealIp: c.req.header('x-real-ip'),
-    });
+    const ip = ipParaLimite(
+      {
+        xForwardedFor: c.req.header('x-forwarded-for'),
+        xRealIp: c.req.header('x-real-ip'),
+      },
+      { estrategiaIp },
+    );
     return `${ip}:${email.trim().toLowerCase()}`;
   };
   const app = new Hono<AppEnv>();

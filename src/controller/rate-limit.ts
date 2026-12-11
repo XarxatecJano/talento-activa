@@ -47,27 +47,50 @@ export interface OpcionesLimitador {
 }
 
 /**
+ * Estrategia de confianza para derivar la IP (BAJO 1, revisión 2026-12-10):
+ *
+ *  - `'x-real-ip'` (por defecto): prefiere `x-real-ip` (valor único que fija el proxy
+ *    propio / la plataforma) y, si falta, el último salto de `x-forwarded-for`.
+ *  - `'xff-last'`: ignora `x-real-ip` y usa siempre el último salto de
+ *    `x-forwarded-for`. Para despliegues donde el borde NO controla `x-real-ip`.
+ */
+export type EstrategiaIp = 'x-real-ip' | 'xff-last';
+
+/** Opciones de {@link ipParaLimite}. */
+export interface OpcionesIpLimite {
+  /** Cabecera de confianza. Por defecto `'x-real-ip'` (comportamiento histórico). */
+  estrategiaIp?: EstrategiaIp;
+}
+
+/**
  * Deriva la IP usada como clave de limitación a partir de cabeceras **de confianza**
- * (MENOR 1, revisión 2026-12-09).
+ * (MENOR 1, revisión 2026-12-09; estrategia configurable en BAJO 1, revisión 2026-12-10).
  *
  * El primer salto de `x-forwarded-for` lo controla el cliente (detrás de un proxy que
  * **añade** en vez de sobrescribir, rotar valores falsos regeneraría la clave y
- * anularía el límite). Por eso: se prefiere `x-real-ip` (valor único que pone el proxy
- * propio / la plataforma); si no existe, se toma el **último** salto no vacío de
- * `x-forwarded-for` (el que añade el proxy más cercano). Sin ninguna, el centinela
- * `sin-ip` (tests o invocación directa).
+ * anularía el límite). Por eso nunca se usa el primero: se toma el **último** salto no
+ * vacío de `x-forwarded-for` (el que añade el proxy más cercano). Con la estrategia por
+ * defecto, además, se prefiere `x-real-ip` (valor único que pone el proxy propio / la
+ * plataforma) cuando existe. Sin nada utilizable, el centinela `sin-ip` (tests o
+ * invocación directa).
  *
- * **Supuesto de despliegue:** el servicio corre detrás de un proxy de confianza que
- * sobrescribe `x-forwarded-for` o le añade la IP real del cliente al final (y/o fija
- * `x-real-ip`). En despliegues con cabecera específica (p. ej. `x-vercel-forwarded-for`)
- * basta con mapearla a `xRealIp` en el controlador.
+ * **Supuesto de despliegue (estrategia por defecto):** el servicio corre detrás de un
+ * proxy de confianza que sobrescribe `x-forwarded-for` o le añade la IP real del cliente
+ * al final (y/o fija `x-real-ip`). Donde el borde **no** fije ni elimine `x-real-ip` (y
+ * el cliente podría enviarla a voluntad), usar la estrategia `'xff-last'` para no confiar
+ * en una cabecera que el proxy no controla. En despliegues con cabecera específica (p.
+ * ej. `x-vercel-forwarded-for`) basta con mapearla a `xRealIp` en el controlador.
  */
-export function ipParaLimite(headers: {
-  xForwardedFor?: string | null;
-  xRealIp?: string | null;
-}): string {
+export function ipParaLimite(
+  headers: {
+    xForwardedFor?: string | null;
+    xRealIp?: string | null;
+  },
+  opciones?: OpcionesIpLimite,
+): string {
+  const confiarXRealIp = opciones?.estrategiaIp !== 'xff-last'; // defecto seguro: cualquier valor != 'xff-last'
   const real = headers.xRealIp?.trim();
-  if (real) return real;
+  if (confiarXRealIp && real) return real;
   const saltos = (headers.xForwardedFor ?? '')
     .split(',')
     .map((s) => s.trim())

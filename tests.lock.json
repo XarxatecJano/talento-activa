@@ -320,6 +320,14 @@
     "tests/model/admin-reset-token-invalidacion.test.ts": {
       "sha256": "2d4a555c69f8b4d38437030a3514cb891e0ebd993ab4a5b132f2e67412a3f8ee",
       "lockedAt": "2026-12-11T05:07:40.205Z"
+    },
+    "tests/controller/rate-limit-ip-header.test.ts": {
+      "sha256": "07efd6dfacfa59226a9e8691d2b6ddffefbdc8647ccb5d0e7384d56f7b3e3719",
+      "lockedAt": "2026-12-11T06:08:17.539Z"
+    },
+    "tests/controller/rate-limit-email.test.ts": {
+      "sha256": "bf431adbdef706417c634d4b25dcbaba53fa320894dabe1866b4639b5a863a72",
+      "lockedAt": "2026-12-11T06:08:17.541Z"
     }
   }
 }
