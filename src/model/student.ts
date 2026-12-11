@@ -297,9 +297,10 @@ export async function listarAlumnosAdmin(
 
 /**
  * ADMIN cambia el email de un alumno: valida formato y unicidad, pone
- * `email_verified=false` (hay que re-verificar) y audita el cambio (email
- * antiguo→nuevo; nunca tokens). La creación del token de verificación y el envío
- * los orquesta el controlador.
+ * `email_verified=false` (hay que re-verificar), invalida los tokens de
+ * verificación y de reset de contraseña previos no usados (viajaron al email
+ * antiguo) y audita el cambio (email antiguo→nuevo; nunca tokens). La creación
+ * del token de verificación y el envío los orquesta el controlador.
  *
  * @returns `{ userId, email }` tras el cambio, o `'sin-alumno'` si no existe.
  * @throws {DatosInvalidosError} email con formato no válido.
@@ -327,6 +328,11 @@ export async function cambiarEmailAlumno(
       // no debe poder verificar el email nuevo. Misma regla que
       // `prepararReenvioVerificacion`. El token nuevo lo crea el controlador.
       await tx`delete from "Email_verification_token" where user_id = ${fila.user_id} and used_at is null`;
+      // Invalida también los tokens de RESET de contraseña previos no usados: están
+      // ligados a `user_id` (no al email), así que sobrevivirían al cambio. El token
+      // viajó al email ANTIGUO; quien lo controle podría restablecer la contraseña y
+      // tomar la cuenta justo tras el saneo. Mismo modelo de amenaza que arriba.
+      await tx`delete from "Password_reset_token" where user_id = ${fila.user_id} and used_at is null`;
       await registrarAuditoria(tx, {
         idUsuario: idActor,
         tabla: 'User',
@@ -373,6 +379,9 @@ export async function cambiarPasswordAlumno(
     // comprometidas, así que no hay "sesión actual" que conservar (como en
     // `restablecerPassword`). Sin auditar (plomería de auth, decisión 2026-11-26).
     await tx`delete from "Session" where user_id = ${fila.user_id}`;
+    // Cuenta posiblemente comprometida: ningún enlace de reset pendiente debe
+    // sobrevivir al saneo (sigue ligado a `user_id`, no al email).
+    await tx`delete from "Password_reset_token" where user_id = ${fila.user_id} and used_at is null`;
     await registrarAuditoria(tx, {
       idUsuario: idActor,
       tabla: 'User',

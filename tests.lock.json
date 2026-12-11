@@ -316,6 +316,10 @@
     "tests/model/reparar-reminder-blancos.test.ts": {
       "sha256": "d5249620ad6c1f94f2c280393807664da86f875a7f074032e6ec7f34fb9e9534",
       "lockedAt": "2026-12-10T19:12:14.800Z"
+    },
+    "tests/model/admin-reset-token-invalidacion.test.ts": {
+      "sha256": "2d4a555c69f8b4d38437030a3514cb891e0ebd993ab4a5b132f2e67412a3f8ee",
+      "lockedAt": "2026-12-11T05:07:40.205Z"
     }
   }
 }
