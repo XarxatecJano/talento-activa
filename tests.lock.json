@@ -328,6 +328,10 @@
     "tests/controller/rate-limit-email.test.ts": {
       "sha256": "bf431adbdef706417c634d4b25dcbaba53fa320894dabe1866b4639b5a863a72",
       "lockedAt": "2026-12-11T06:08:17.541Z"
+    },
+    "tests/controller/rate-limit-saturacion.test.ts": {
+      "sha256": "9f3f0d5b255d463d67a02bf62e217f5fbcc082c2c2c919a5f17b210f981a9394",
+      "lockedAt": "2026-12-11T19:08:47.737Z"
     }
   }
 }

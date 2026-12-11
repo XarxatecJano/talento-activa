@@ -301,8 +301,13 @@ export function crearApp(sql: Sql, opciones: OpcionesApp = {}): Hono<AppEnv> {
   // Limitador de tasa de los endpoints públicos de email (MENOR 1, revisión
   // 2026-12-07). Cupo por `ip:email` y ventana de 1 h. El cupo deja holgura sobre el
   // uso legítimo (p. ej. pedir un segundo enlace), pero corta el bombardeo en bucle.
+  // `politicaSaturacion: 'denegar'` (MENOR 1, revisión 2026-12-10): si un atacante
+  // fabrica claves `ip:email` hasta saturar el mapa de claves activas, la clave nueva
+  // se rechaza (fail-closed) en vez de crecer sin tope. Es invisible: estos endpoints
+  // ya responden el 200 genérico sin enviar email, así que no rompe la anti-enumeración.
   const limitadorEmail =
-    opciones.limitadorEmail ?? crearLimitadorTasa({ max: 3, ventanaMs: 60 * 60 * 1000 });
+    opciones.limitadorEmail ??
+    crearLimitadorTasa({ max: 3, ventanaMs: 60 * 60 * 1000, politicaSaturacion: 'denegar' });
   /**
    * Clave de limitación por `ip:email` (email normalizado como en BD: `lower(trim)`).
    * La IP se deriva de cabeceras de confianza vía `ipParaLimite` (MENOR 1, revisión

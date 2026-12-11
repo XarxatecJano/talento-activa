@@ -44,6 +44,21 @@ export interface OpcionesLimitador {
    * mapa en un proceso de larga vida (MENOR 1, revisión 2026-12-09). Por defecto 10.000.
    */
   maxClaves?: number;
+  /**
+   * Qué hacer cuando, tras podar, el mapa sigue en `maxClaves` porque todas las claves
+   * están **activas** (MENOR 1, revisión 2026-12-10):
+   *
+   *  - `'permitir'` (por defecto): inserta la clave nueva igualmente (comportamiento
+   *    histórico; el mapa puede crecer bajo un flujo de claves activas fabricadas).
+   *  - `'denegar'`: rechaza la clave nueva (**fail-closed**) sin insertarla, de modo
+   *    que el mapa queda acotado en `maxClaves` y la poda O(n) deja de crecer. Pensado
+   *    para endpoints públicos que ya responden de forma genérica sin enviar email
+   *    (`/forgot`, `/resend`): denegar la cuenta de una clave nueva no revela nada ni
+   *    rompe la anti-enumeración, y acota memoria/CPU frente a un atacante que fabrica
+   *    claves `ip:email` a voluntad. Una clave **existente** dentro de su cupo nunca se
+   *    deniega por este motivo (solo afecta a la creación de claves nuevas).
+   */
+  politicaSaturacion?: 'permitir' | 'denegar';
 }
 
 /**
@@ -106,6 +121,7 @@ export function ipParaLimite(
 export function crearLimitadorTasa(opciones: OpcionesLimitador): LimitadorTasa {
   const { max, ventanaMs } = opciones;
   const maxClaves = opciones.maxClaves ?? 10_000;
+  const politicaSaturacion = opciones.politicaSaturacion ?? 'permitir';
   const registros = new Map<string, number[]>();
 
   /**
@@ -134,6 +150,13 @@ export function crearLimitadorTasa(opciones: OpcionesLimitador): LimitadorTasa {
       // para no acumular entradas para siempre en un proceso de larga vida.
       if (!registros.has(clave) && registros.size >= maxClaves) {
         podarInactivas(ahora);
+        // Si tras podar el mapa sigue lleno (todas las claves activas) y la política es
+        // fail-closed, se rechaza la clave nueva sin insertarla: acota el mapa en
+        // `maxClaves` y evita que la poda O(n) crezca petición a petición (MENOR 1,
+        // revisión 2026-12-10). No afecta a claves ya existentes (gestionadas arriba).
+        if (politicaSaturacion === 'denegar' && registros.size >= maxClaves) {
+          return false;
+        }
       }
       vigentes.push(ahora);
       registros.set(clave, vigentes);
