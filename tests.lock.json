@@ -336,6 +336,10 @@
     "tests/controller/rate-limit-ip-config.test.ts": {
       "sha256": "476e5667f446a2a309d6b1550d6920de6be95c01e102a49a11d12f6cbb5c0f8e",
       "lockedAt": "2026-12-12T05:07:51.471Z"
+    },
+    "tests/controller/rate-limit-observabilidad.test.ts": {
+      "sha256": "8751b27e597dd0a22a3bea59f449a092ea6e9dd58f5e285a4cc5042abbcb7ea7",
+      "lockedAt": "2026-12-12T05:11:12.216Z"
     }
   }
 }

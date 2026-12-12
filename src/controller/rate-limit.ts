@@ -30,6 +30,15 @@ export interface LimitadorTasa {
    * sin límite en un proceso de larga vida.
    */
   tamano(): number;
+  /**
+   * Nº acumulado de claves **nuevas** rechazadas por saturación (política `'denegar'`:
+   * el mapa seguía lleno de claves activas tras podar). Observabilidad del estado
+   * degradado (BAJO 2, revisión 2026-12-11): distingue "denegado por cupo" de
+   * "denegado por saturación" y permite detectar un ataque sostenido que, en los
+   * endpoints de email, deja a usuarios legítimos nuevos sin su correo. Siempre 0 con
+   * la política por defecto (`'permitir'`).
+   */
+  denegadasPorSaturacion(): number;
 }
 
 /** Parámetros del limitador. */
@@ -59,6 +68,13 @@ export interface OpcionesLimitador {
    *    deniega por este motivo (solo afecta a la creación de claves nuevas).
    */
   politicaSaturacion?: 'permitir' | 'denegar';
+  /**
+   * Intervalo mínimo (ms) entre avisos por `console.warn` cuando se deniega por
+   * saturación, para no amplificar el log bajo un ataque sostenido (BAJO 2, revisión
+   * 2026-12-11). Por defecto 60.000 (1 min). Solo aplica con `politicaSaturacion:
+   * 'denegar'`; el contador `denegadasPorSaturacion()` cuenta todas, avise o no.
+   */
+  intervaloAvisoSaturacionMs?: number;
 }
 
 /**
@@ -150,7 +166,12 @@ export function crearLimitadorTasa(opciones: OpcionesLimitador): LimitadorTasa {
   const { max, ventanaMs } = opciones;
   const maxClaves = opciones.maxClaves ?? 10_000;
   const politicaSaturacion = opciones.politicaSaturacion ?? 'permitir';
+  const intervaloAvisoSaturacionMs = opciones.intervaloAvisoSaturacionMs ?? 60_000;
   const registros = new Map<string, number[]>();
+  // Observabilidad de la saturación (BAJO 2, revisión 2026-12-11): contador acumulado
+  // y marca del último aviso logueado, para throttlear `console.warn` por `ahora`.
+  let denegadasSaturacion = 0;
+  let ultimoAvisoSaturacion = -Infinity;
 
   /**
    * Poda global barata (MENOR 1, revisión 2026-12-09): recorre el mapa y elimina las
@@ -183,6 +204,17 @@ export function crearLimitadorTasa(opciones: OpcionesLimitador): LimitadorTasa {
         // `maxClaves` y evita que la poda O(n) crezca petición a petición (MENOR 1,
         // revisión 2026-12-10). No afecta a claves ya existentes (gestionadas arriba).
         if (politicaSaturacion === 'denegar' && registros.size >= maxClaves) {
+          denegadasSaturacion += 1;
+          // Deja rastro en el log, pero con throttle para no amplificarlo bajo un
+          // ataque sostenido (BAJO 2, revisión 2026-12-11). No incluye la clave
+          // (contiene email/IP): solo el tamaño del mapa y el acumulado.
+          if (ahora - ultimoAvisoSaturacion >= intervaloAvisoSaturacionMs) {
+            ultimoAvisoSaturacion = ahora;
+            console.warn(
+              `[rate-limit] denegación por saturación: mapa en ${registros.size}/${maxClaves} claves activas; ` +
+                `acumulado ${denegadasSaturacion}. Posible abuso de claves nuevas.`,
+            );
+          }
           return false;
         }
       }
@@ -192,6 +224,9 @@ export function crearLimitadorTasa(opciones: OpcionesLimitador): LimitadorTasa {
     },
     tamano() {
       return registros.size;
+    },
+    denegadasPorSaturacion() {
+      return denegadasSaturacion;
     },
   };
 }
