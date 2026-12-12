@@ -332,6 +332,10 @@
     "tests/controller/rate-limit-saturacion.test.ts": {
       "sha256": "9f3f0d5b255d463d67a02bf62e217f5fbcc082c2c2c919a5f17b210f981a9394",
       "lockedAt": "2026-12-11T19:08:47.737Z"
+    },
+    "tests/controller/rate-limit-ip-config.test.ts": {
+      "sha256": "476e5667f446a2a309d6b1550d6920de6be95c01e102a49a11d12f6cbb5c0f8e",
+      "lockedAt": "2026-12-12T05:07:51.471Z"
     }
   }
 }

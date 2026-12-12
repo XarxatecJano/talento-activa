@@ -78,6 +78,34 @@ export interface OpcionesIpLimite {
 }
 
 /**
+ * Parsea el valor de la variable de entorno `RATE_LIMIT_IP_HEADER` en una
+ * {@link EstrategiaIp}, **fallando alto** ante un valor no reconocido (BAJO 1,
+ * revisión 2026-12-11).
+ *
+ * Quien configura esta variable lo hace porque su proxy **no** controla `x-real-ip`.
+ * Si una errata (`XFF-LAST`, `xff_last`, `xfflast`…) degradara en silencio a la
+ * estrategia por defecto (confiar en `x-real-ip`), se reactivaría exactamente la
+ * vulnerabilidad que la variable existe para cerrar, sin que nada lo delate: el
+ * servicio arrancaría y funcionaría. En configuración de seguridad, un valor no
+ * reconocido debe lanzar un error de arranque, no degradar en silencio.
+ *
+ *  - sin definir (`undefined`/`null`) o vacío → `'x-real-ip'` (defecto histórico).
+ *  - `'xff-last'` / `'x-real-ip'` (normalizados con trim + lowercase) → esa estrategia.
+ *  - cualquier otro valor → lanza `Error` de configuración.
+ */
+export function parsearEstrategiaIp(valor: string | undefined | null): EstrategiaIp {
+  if (valor == null) return 'x-real-ip';
+  const norm = valor.trim().toLowerCase();
+  if (norm === '') return 'x-real-ip';
+  if (norm === 'xff-last') return 'xff-last';
+  if (norm === 'x-real-ip') return 'x-real-ip';
+  throw new Error(
+    `RATE_LIMIT_IP_HEADER no válido: ${JSON.stringify(valor)}. ` +
+      `Valores admitidos: 'x-real-ip' | 'xff-last'.`,
+  );
+}
+
+/**
  * Deriva la IP usada como clave de limitación a partir de cabeceras **de confianza**
  * (MENOR 1, revisión 2026-12-09; estrategia configurable en BAJO 1, revisión 2026-12-10).
  *
